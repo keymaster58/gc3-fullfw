@@ -1,5 +1,8 @@
 # Supported cameras
 
+> **Normal install and update:** see **[INSTALL.md](INSTALL.md)** (SD install card) and **[UPDATE.md](UPDATE.md)**. This page is reference / advanced material (flash layout, building from source, U-Boot recovery) — not the normal way to install GC3-FullFW.
+
+
 Two cameras, one source tree. Everything that differs between them is either
 detected at runtime or supplied by the camera's own flash dump — except a
 handful of settings that cannot be probed, listed per camera below.

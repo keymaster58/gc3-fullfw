@@ -1,5 +1,8 @@
 # Troubleshooting
 
+> **Normal install and update:** see **[INSTALL.md](INSTALL.md)** (SD install card) and **[UPDATE.md](UPDATE.md)**. This page is reference / advanced material (flash layout, building from source, U-Boot recovery) — not the normal way to install GC3-FullFW.
+
+
 Problems hit while building this firmware, how each was diagnosed, and the
 commands that did the diagnosing. Most of it applies to any Anyka AK39xx board
 where you're running prebuilt vendor modules against your own kernel.

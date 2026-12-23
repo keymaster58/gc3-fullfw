@@ -1,5 +1,8 @@
 # Building
 
+> **Normal install and update:** see **[INSTALL.md](INSTALL.md)** (SD install card) and **[UPDATE.md](UPDATE.md)**. This page is reference / advanced material (flash layout, building from source, U-Boot recovery) — not the normal way to install GC3-FullFW.
+
+
 What you need, in order: a flash dump of your camera, the vendor SDK (for the
 toolchain and kernel source), Buildroot, and about 20 minutes for a first
 build.

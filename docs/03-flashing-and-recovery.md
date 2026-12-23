@@ -1,5 +1,8 @@
 # Flashing and recovery
 
+> **Normal install and update:** see **[INSTALL.md](INSTALL.md)** (SD install card) and **[UPDATE.md](UPDATE.md)**. This page is reference / advanced material (flash layout, building from source, U-Boot recovery) — not the normal way to install GC3-FullFW.
+
+
 Two ways in, and one way back. Read the recovery section before you flash
 anything.
 

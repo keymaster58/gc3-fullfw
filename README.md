@@ -85,9 +85,13 @@ Cutting a release: [RELEASING.md](RELEASING.md).
 
 ## Licence & credits
 
-This project is **MIT** (see [LICENSE](LICENSE)). It builds on
-[akost-firmware](https://github.com/michelostojski/akost-firmware) by Michel
-Ostojski (MIT) and [`ipcd`](https://github.com/medevil84/ipcd) by medevil (MIT);
-the SD-update convention follows [thingino](https://github.com/themactep/thingino-firmware).
+This project is **MIT** (see [LICENSE](LICENSE)). The install card and the
+`ipcd` patches derive from LarzVader's
+[gncc-gt1-pro-rtsp](https://github.com/LarzVader/gncc-gt1-pro-rtsp) /
+[gncc-gc3-rtsp](https://github.com/LarzVader/gncc-gc3-rtsp) (MIT); the firmware
+builds on [akost-firmware](https://github.com/michelostojski/akost-firmware) by
+Michel Ostojski (MIT) and [`ipcd`](https://github.com/medevil84/ipcd) by medevil
+(MIT); the SD-update convention follows
+[thingino](https://github.com/themactep/thingino-firmware).
 Bundled third-party software and its licences/sources are listed in
 [THIRD-PARTY.md](THIRD-PARTY.md).

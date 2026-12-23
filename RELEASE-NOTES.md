@@ -54,11 +54,21 @@ scripts/extract-vendor-blobs.sh my-camera-dump.bin
 This populates `package/anyka-libs/lib/` locally (git-ignored). Nothing
 copyrighted is ever committed or distributed.
 
-## Build & install (summary)
+## Install & update (summary)
 
-1. Take an 8 MB flash dump of your camera (see `docs/01-flash-layout-and-backup.md`).
-2. `scripts/extract-vendor-blobs.sh <dump.bin>`
-3. Build with Buildroot (see `docs/02-building.md`).
-4. First install via the U-Boot SD method; later updates via
-   `autoupdate-full.bin` on a FAT32 card (see `docs/03-flashing-and-recovery.md`),
-   or via the web UI → System → Firmware update.
+- **First install (from stock firmware):** put the `wifitest/` folder from
+  `gc3-fullfw-installer.zip` on a FAT32 SD card, set your Wi-Fi in
+  `settings.txt`, insert and power on. The vendor libraries are extracted from
+  your own camera; nothing proprietary is shipped. See `docs/INSTALL.md`.
+- **Update (already on GC3-FullFW):** copy `root.sqsh4` (+ `.md5`) to the SD
+  card root and power-cycle; only the ROOTFS is reflashed and your settings are
+  kept. See `docs/UPDATE.md`.
+
+Developers building from source: see `docs/02-building.md` and `RELEASING.md`.
+
+## Credits & licence
+
+MIT (see `LICENSE`). The install card and `ipcd` patches derive from LarzVader's
+gncc-gt1-pro-rtsp / gncc-gc3-rtsp (MIT); built on akost-firmware (Michel Ostojski,
+MIT) and ipcd (medevil, MIT). Bundled third-party software: see `THIRD-PARTY.md`.
+Anyka vendor libraries are never shipped — they are extracted from your own camera.

@@ -1,5 +1,8 @@
 # Flash layout and backup
 
+> **Normal install and update:** see **[INSTALL.md](INSTALL.md)** (SD install card) and **[UPDATE.md](UPDATE.md)**. This page is reference / advanced material (flash layout, building from source, U-Boot recovery) — not the normal way to install GC3-FullFW.
+
+
 **Do this first.** Everything else in this repo assumes you have a full dump of
 your camera's flash. It is your only route back to stock firmware, it is where
 the vendor files come from, and it carries your camera's MAC address, serial

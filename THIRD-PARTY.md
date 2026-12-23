@@ -1,7 +1,7 @@
 # Third-party software — GC3-FullFW
 
 The work in this project (installer, board and init scripts, ipcd, patches,
-documentation) is MIT — see `LICENSE`. This is a GC3 edition built on
+documentation) is MIT — see `LICENSE`. The installer and ipcd patches derive from LarzVader's gncc-gt1-pro-rtsp / gncc-gc3-rtsp (MIT). This is a GC3 edition built on
 [akost-firmware](https://github.com/michelostojski/akost-firmware) by Michel
 Ostojski (MIT), itself derived from medevil's ipcd and the LarzVader GNCC RTSP
 work; see `RELEASE-NOTES.md`.
@@ -49,6 +49,11 @@ partition on the camera and are not redistributed here.
 
 ## Built on
 
+- [gncc-gc3-rtsp](https://github.com/LarzVader/gncc-gc3-rtsp) and
+  [gncc-gt1-pro-rtsp](https://github.com/LarzVader/gncc-gt1-pro-rtsp) by LarzVader, MIT:
+  the GC3 install card and the `ipcd` patches are derived from these (the
+  `wifitest` first-install flow, `settings.txt`, the credential/backup logic and
+  the source-bundle scripts follow their design).
 - [akost-firmware](https://github.com/michelostojski/akost-firmware), MIT.
 - [ipcd](https://github.com/medevil84/ipcd) by medevil, MIT.
 - [thingino](https://github.com/themactep/thingino-firmware) — SD update convention.
