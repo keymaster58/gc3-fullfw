@@ -1,0 +1,91 @@
+===========================================================================
+ GC3-FullFW  --  copyright-clean first-install card  (wifitest factory hook)
+===========================================================================
+
+WHAT THIS IS
+  A microSD-card installer that converts a GNCC GC3 (Anyka AK3918EV330,
+  SmartSens SC2331) from the stock cloud firmware to the GC3-FullFW open
+  firmware (RTSP / ONVIF / local web UI, no cloud).
+
+  It is COPYRIGHT-CLEAN: this card carries only free software -- the Linux
+  kernel (GPL), BusyBox (GPL), Dropbear (MIT), our ipcd and our mtdflash.
+  Every proprietary Anyka library/module is read from the camera's OWN flash
+  during the install and is NEVER copied onto the card or into a
+  redistributable image.
+
+HOW IT WORKS (no vendor blob ever leaves the camera)
+  * The stock firmware's factory "wifitest" hook runs /wifitest/wifi_test.sh,
+    which starts a static BusyBox from RAM and runs install.sh under it (so
+    the install does not depend on any stock tool).
+  * At that moment the stock APP partition is mounted at /usr, so all vendor
+    .so libraries and kernel modules are present on the camera itself.
+  * The installer flashes only KERNEL + ROOTFS with our free images and
+    LEAVES THE STOCK APP PARTITION UNTOUCHED -- it keeps serving the vendor
+    libraries/modules at runtime (mounted read-only at /usr).
+  * The two vendor files that live in the stock ROOTFS (cfg80211.ko and the
+    SC2331 ISP tuning) are copied into the camera's CONFIG partition so the
+    new firmware can load them.
+
+---------------------------------------------------------------------------
+BEFORE YOU START  --  the camera must be on STOCK firmware
+---------------------------------------------------------------------------
+  The factory "wifitest" hook only exists in the stock firmware. If your
+  camera is currently running GC3-FullFW/CFW, restore the original 8 MB flash
+  dump first (U-Boot / programmer), then do this.
+
+---------------------------------------------------------------------------
+PREPARE THE CARD
+---------------------------------------------------------------------------
+  1. Format a microSD card as FAT32 (a single primary partition).
+  2. Copy the whole "wifitest" folder to the ROOT of the card, so the path on
+     the card is  /wifitest/wifi_test.sh , /wifitest/install.sh , etc.
+  3. Open /wifitest/settings.txt:
+       - set WIFI_SSID and WIFI_PASSWORD (2.4 GHz WPA2).
+       - optionally set RTSP_USER / RTSP_PASSWORD (web + RTSP + ONVIF login)
+         and ROOT_PASSWORD (SSH). Leave the passwords blank to get random
+         ones, written to CAMERA-ACCESS-<id>.txt on the card after install.
+       - optionally set NTP_SERVER (the camera has no internet).
+
+---------------------------------------------------------------------------
+INSTALL
+---------------------------------------------------------------------------
+  1. Power the camera OFF, insert the prepared card.
+  2. Power ON. The stock firmware detects /wifitest and runs the installer.
+     LED guide (this camera has a red and a white LED): red flashes slowly =
+     working; red flashes fast = writing the flash, DO NOT unplug; white
+     pulses = success; it then reboots on its own (~1-2 min).
+  3. After it reboots it is running GC3-FullFW. Remove the card. The camera joins
+     the Wi-Fi from settings.txt; find "gc3" in your router, then:
+       - Web:   http://CAMERA-ADDRESS/
+       - RTSP:  rtsp://USER:PASS@CAMERA-ADDRESS:554/main   (and /sub)
+       - ONVIF: http://CAMERA-ADDRESS/onvif/device_service
+       - SSH:   ssh root@CAMERA-ADDRESS
+     All of these (except SSH) use RTSP_USER / RTSP_PASSWORD.
+
+  If anything goes wrong the installer does NOT flash/reboot; red and white
+  blink together and RESULT.txt on the card explains why. The camera is then
+  untouched and still on stock. Logs: /wifitest/install.log. A backup of the
+  KERNEL, ROOTFS and APP partitions is saved to /wifitest/backup-<id>/.
+
+settings.txt extras
+  CHECK_ONLY=yes            only check compatibility and save the backup; do
+                            not replace the firmware.
+  FORCE_UNKNOWN_FIRMWARE=yes install even if this camera's vendor files are
+                            not the ones this build was tested against.
+
+---------------------------------------------------------------------------
+REVERT
+---------------------------------------------------------------------------
+  Restore your original 8 MB stock dump (U-Boot / programmer). The APP
+  partition was never changed; only KERNEL, ROOTFS and a few files in CONFIG
+  were. The pre-flash KERNEL/ROOTFS/APP images are in /wifitest/backup-<id>/.
+
+FILES ON THIS CARD
+  wifi_test.sh   entry point the stock hook calls
+  install.sh     the installer (readable shell script)
+  busybox        static BusyBox the installer runs under (GPL)
+  uImage         Linux kernel (GPL)
+  root.sqsh4     GC3-FullFW root filesystem (ipcd + BusyBox + Dropbear; no vendor)
+  mtdflash       flash writer with read-back verify (our tool)
+  settings.txt   your Wi-Fi / login / NTP
+===========================================================================

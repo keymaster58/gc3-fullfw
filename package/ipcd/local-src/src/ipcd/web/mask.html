@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy – GC3-FullFW</title>
+<style>
+  /* Light theme (default) */
+  :root {
+    --fg:#1a1a1a; --bg:#fafafa; --card:#fff; --line:#e5e7eb;
+    --muted:#6b7280; --accent:#2563eb; --ok:#059669; --err:#dc2626;
+    --warn:#d97706; --input-bg:#fff; --input-fg:#111;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.theme-light) {
+      --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+      --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+      --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb;
+    }
+  }
+  html.theme-dark {
+    --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb;
+  }
+
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--fg); }
+  .wrap { max-width:680px; margin:0 auto; padding:18px; }
+
+  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line);
+    align-items:center; }
+  nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
+    text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+  nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  .theme-toggle { background:transparent; border:1px solid var(--line);
+    color:var(--muted); padding:6px 10px; border-radius:6px; font-size:.78rem;
+    cursor:pointer; margin-left:8px; }
+  .theme-toggle:hover { color:var(--fg); }
+
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
+
+  /* Same card / field language as Settings, so the layout feels
+   * consistent across all three pages. */
+  .group { background:var(--card); border:1px solid var(--line);
+    border-radius:10px; padding:14px 16px; margin-bottom:12px; }
+  .group h2 { font-size:.95rem; margin:0 0 10px; font-weight:600; color:var(--fg); }
+  .field { display:flex; align-items:center; justify-content:space-between;
+    gap:10px; padding:8px 0; }
+  .field + .field { border-top:1px dashed var(--line); }
+  .field .label { color:var(--muted); font-size:.88rem; }
+  .field .value { color:var(--fg); font-size:.92rem; font-variant-numeric:tabular-nums;
+    text-align:right; word-break:break-all; }
+
+  /* Form rows: the input takes the full row width so there's room
+   * to type long SSIDs/passwords. The label sits above it. */
+  .row-input { display:flex; flex-direction:column; gap:6px; padding:8px 0; }
+  .row-input + .row-input { border-top:1px dashed var(--line); }
+  .row-input > label { font-size:.88rem; color:var(--muted); }
+  .row-input input[type=text],
+  .row-input input[type=password] {
+    width:100%; padding:10px 12px; font-size:.95rem;
+    background:var(--input-bg); color:var(--input-fg);
+    border:1px solid var(--line); border-radius:8px;
+  }
+  .row-input input:focus { outline:none; border-color:var(--accent); }
+
+  .psk-wrap { position:relative; }
+  .psk-wrap input { padding-right:42px; }
+  .psk-toggle { position:absolute; top:0; right:0; width:36px; height:100%;
+    background:transparent; color:var(--muted); border:none; font-size:1rem;
+    cursor:pointer; }
+  .psk-toggle.on { color:var(--accent); }
+
+  /* Network scan list — sits inside the SSID field's group */
+  .scan-list { margin-top:8px; max-height:200px; overflow-y:auto;
+    border:1px solid var(--line); border-radius:8px; background:var(--bg); }
+  .scan-item { padding:9px 12px; border-bottom:1px solid var(--line); cursor:pointer;
+    display:flex; justify-content:space-between; font-size:.88rem; }
+  .scan-item:hover { background:var(--card); }
+  .scan-item:last-child { border-bottom:none; }
+  .sig { color:var(--muted); font-size:.8rem; }
+
+  /* Action buttons row, same shape as Settings */
+  .actions { display:flex; gap:8px; margin-top:14px; }
+  button.btn { flex:1; padding:11px; border:none; border-radius:8px;
+    font-size:.95rem; font-weight:600; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; }
+  button.primary[disabled] { background:#9ca3af; cursor:not-allowed; }
+  button.secondary { background:transparent; color:var(--accent);
+    border:1px solid var(--accent); }
+
+  #msg { margin-top:12px; font-size:.88rem; min-height:1.2em; }
+  #msg.ok  { color:var(--ok); }
+  #msg.err { color:var(--err); }
+  #msg.warn{ color:var(--warn); }
+
+  .badge { display:inline-block; padding:2px 8px; border-radius:9999px;
+    font-size:.7rem; font-weight:600; }
+  .badge.on  { background:#10b98122; color:var(--ok); }
+  .badge.off { background:#ef444422; color:var(--err); }
+  .badge.idle{ background:#9ca3af22; color:var(--muted); }
+</style>
+<style>
+  .preview, .stage { position:relative; width:100%; aspect-ratio:16/9;
+    background:#000; border-radius:10px; overflow:hidden; }
+  .preview img, .stage img, .stage canvas { position:absolute; inset:0;
+    width:100%; height:100%; display:block; }
+  .preview img, .stage img { object-fit:contain; }
+  .stage { touch-action:none; }
+  .stage canvas { cursor:crosshair; }
+  .slider { padding:10px 0; }
+  .slider .top { display:flex; justify-content:space-between; font-size:.88rem;
+    color:var(--muted); margin-bottom:6px; }
+  .slider .top output { color:var(--fg); font-variant-numeric:tabular-nums; }
+  .slider input[type=range] { width:100%; accent-color:var(--accent); }
+  select { width:100%; padding:10px 12px; font-size:.95rem; background:var(--input-bg);
+    color:var(--input-fg); border:1px solid var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a href="/">Wifi</a>
+    <a href="/stats">Stats</a>
+    <a href="/config">Settings</a>
+    <a href="/image">Image</a>
+    <a href="/mask" class="active">Privacy</a>
+    <a href="/motion">Motion</a>
+    
+    <a href="/osd">OSD</a>
+    <a href="/talk">Talk</a><a href="/auth">Auth</a>
+    <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
+  </nav>
+
+  <h1>Privacy zones</h1>
+  <div class="sub">Blank out areas of the image, burned into both RTSP streams.</div>
+
+  <div class="group">
+    <h2>Editor</h2>
+    <div class="stage" id="stage">
+      <img id="prev" alt="Live preview" src="/stream.mjpg">
+      <canvas id="cv"></canvas>
+    </div>
+    <div class="sub" style="margin-top:10px">Drag to add an area (up to 4). Click inside an area to remove it. Click Save to apply.</div>
+  </div>
+
+  <div class="actions">
+    <button class="btn primary" id="save">Save</button>
+    <button class="btn secondary" id="clear">Clear all</button>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+/* Theme — auto / light / dark, persisted in localStorage. */
+const T_KEY = 'ipcd-theme';
+function applyTheme(t) {
+  document.documentElement.classList.remove('theme-dark','theme-light');
+  if (t === 'dark')  document.documentElement.classList.add('theme-dark');
+  if (t === 'light') document.documentElement.classList.add('theme-light');
+}
+function loadTheme() { return localStorage.getItem(T_KEY) || 'auto'; }
+function saveTheme(t) { localStorage.setItem(T_KEY, t); applyTheme(t); }
+applyTheme(loadTheme());
+{ const t = loadTheme();
+  $('themeToggle').textContent = t === 'dark' ? '🌙' : (t === 'light' ? '☀️' : '🌓');
+}
+$('themeToggle').addEventListener('click', () => {
+  const cur = loadTheme();
+  const nxt = cur === 'auto' ? 'dark' : (cur === 'dark' ? 'light' : 'auto');
+  saveTheme(nxt);
+  $('themeToggle').textContent = nxt === 'dark' ? '🌙' : (nxt === 'light' ? '☀️' : '🌓');
+});
+
+
+(function () {
+  var stage=$('stage'), cv=$('cv'), ctx=cv.getContext('2d'), msg=$('msg');
+  var rects=[], drag=null;
+  function size(){ var r=stage.getBoundingClientRect(); cv.width=r.width; cv.height=r.height; draw(); }
+  function toPM(ev){ var r=cv.getBoundingClientRect();
+    return { x:Math.round((ev.clientX-r.left)/r.width*1000), y:Math.round((ev.clientY-r.top)/r.height*1000) }; }
+  function pmRect(x0,y0,x1,y1){ return { x:Math.min(x0,x1), y:Math.min(y0,y1), w:Math.abs(x1-x0), h:Math.abs(y1-y0) }; }
+  function draw(){
+    ctx.clearRect(0,0,cv.width,cv.height);
+    var sx=cv.width/1000, sy=cv.height/1000; ctx.lineWidth=2;
+    rects.forEach(function(R,i){
+      ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.strokeStyle='#ff5252';
+      ctx.fillRect(R.x*sx,R.y*sy,R.w*sx,R.h*sy); ctx.strokeRect(R.x*sx,R.y*sy,R.w*sx,R.h*sy);
+      ctx.fillStyle='#fff'; ctx.font='14px system-ui'; ctx.fillText((i+1),R.x*sx+4,R.y*sy+16);
+    });
+    if(drag){ var R=pmRect(drag.x0,drag.y0,drag.x1,drag.y1); ctx.strokeStyle='#4caf50';
+      ctx.strokeRect(R.x*sx,R.y*sy,R.w*sx,R.h*sy); }
+  }
+  function hit(pm){ for(var i=rects.length-1;i>=0;i--){ var R=rects[i];
+    if(pm.x>=R.x&&pm.x<=R.x+R.w&&pm.y>=R.y&&pm.y<=R.y+R.h) return i; } return -1; }
+  cv.addEventListener('pointerdown',function(ev){
+    cv.setPointerCapture(ev.pointerId); var pm=toPM(ev), h=hit(pm);
+    if(h>=0){ rects.splice(h,1); draw(); return; }
+    if(rects.length>=4){ msg.className='warn'; msg.textContent='max 4 zones'; return; }
+    drag={x0:pm.x,y0:pm.y,x1:pm.x,y1:pm.y};
+  });
+  cv.addEventListener('pointermove',function(ev){ if(!drag) return; var pm=toPM(ev); drag.x1=pm.x; drag.y1=pm.y; draw(); });
+  cv.addEventListener('pointerup',function(){ if(!drag) return;
+    var R=pmRect(drag.x0,drag.y0,drag.x1,drag.y1); drag=null;
+    if(R.w>20&&R.h>20) rects.push(R); draw(); });
+  $('clear').addEventListener('click',function(){ rects=[]; draw(); });
+  $('save').addEventListener('click',function(){
+    var csv=rects.map(function(R){ return R.x+','+R.y+','+(R.x+R.w)+','+(R.y+R.h); }).join(';');
+    msg.className=''; msg.textContent='saving…';
+    fetch('/api/mask',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'zones='+encodeURIComponent(csv)})
+      .then(function(r){ msg.className=r.ok?'ok':'err'; msg.textContent=r.ok?'saved':'error'; })
+      .catch(function(){ msg.className='err'; msg.textContent='error'; });
+  });
+  window.addEventListener('resize',size); $('prev').addEventListener('load',size);
+  fetch('/api/mask').then(function(r){return r.json();})
+    .then(function(a){ rects=a.map(function(z){ return {x:z[0],y:z[1],w:z[2]-z[0],h:z[3]-z[1]}; }); size(); }).catch(size);
+  size();
+})();
+</script>
+</body>
+</html>

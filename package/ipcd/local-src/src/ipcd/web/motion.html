@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion – GC3-FullFW</title>
+<style>
+  :root { --fg:#1a1a1a; --bg:#fafafa; --card:#fff; --line:#e5e7eb;
+    --muted:#6b7280; --accent:#2563eb; --ok:#059669; --err:#dc2626;
+    --warn:#d97706; --input-bg:#fff; --input-fg:#111; }
+  @media (prefers-color-scheme: dark) { :root:not(.theme-light) {
+    --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; } }
+  html.theme-dark { --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--fg); }
+  .wrap { max-width:680px; margin:0 auto; padding:18px; }
+  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line); align-items:center; }
+  nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
+    text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+  nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  .theme-toggle { background:transparent; border:1px solid var(--line); color:var(--muted);
+    padding:6px 10px; border-radius:6px; font-size:.78rem; cursor:pointer; margin-left:8px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
+  .group { background:var(--card); border:1px solid var(--line); border-radius:10px;
+    padding:14px 16px; margin-bottom:12px; }
+  .group h2 { font-size:.95rem; margin:0 0 10px; font-weight:600; }
+  .row-input { display:flex; flex-direction:column; gap:6px; padding:8px 0; }
+  .row-input + .row-input { border-top:1px dashed var(--line); }
+  .row-input > label { font-size:.88rem; color:var(--muted); }
+  .row-input input[type=text], .row-input input[type=password], .row-input input[type=number] {
+    width:100%; padding:10px 12px; font-size:.95rem; background:var(--input-bg);
+    color:var(--input-fg); border:1px solid var(--line); border-radius:8px; }
+  .row-input select { width:100%; padding:10px 12px; font-size:.95rem; background:var(--input-bg); color:var(--input-fg); border:1px solid var(--line); border-radius:8px; }
+  .row-input input:focus { outline:none; border-color:var(--accent); }
+  .field { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; }
+  .field + .field { border-top:1px dashed var(--line); }
+  .field .label { color:var(--muted); font-size:.88rem; }
+  .chk { display:flex; align-items:center; gap:8px; padding:8px 0; font-size:.9rem; }
+  .chk + .chk { border-top:1px dashed var(--line); }
+  .slider { padding:10px 0; }
+  .slider .top { display:flex; justify-content:space-between; font-size:.88rem; color:var(--muted); margin-bottom:6px; }
+  .slider .top output { color:var(--fg); font-variant-numeric:tabular-nums; }
+  .slider input[type=range] { width:100%; accent-color:var(--accent); }
+  .actions { display:flex; gap:8px; margin-top:14px; }
+  button.btn { flex:1; padding:11px; border:none; border-radius:8px; font-size:.95rem; font-weight:600; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; }
+  #msg { margin-top:12px; font-size:.88rem; min-height:1.2em; }
+  #msg.ok { color:var(--ok); } #msg.err { color:var(--err); }
+  .badge { display:inline-block; padding:3px 12px; border-radius:9999px; font-size:.8rem; font-weight:600; }
+  .badge.on { background:#10b98122; color:var(--ok); }
+  .badge.off { background:#9ca3af22; color:var(--muted); }
+  .stage { position:relative; width:100%; aspect-ratio:16/9; background:#000;
+    border-radius:10px; overflow:hidden; touch-action:none; }
+  .stage img, .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .stage img { object-fit:contain; }
+  .stage canvas { cursor:crosshair; }
+  button.secondary { background:transparent; border:1px solid var(--line); color:var(--fg); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a href="/">Wifi</a>
+    <a href="/stats">Stats</a>
+    <a href="/config">Settings</a>
+    <a href="/image">Image</a>
+    <a href="/mask">Privacy</a>
+    <a href="/motion" class="active">Motion</a>
+    
+    <a href="/osd">OSD</a>
+    <a href="/talk">Talk</a><a href="/auth">Auth</a>
+    <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
+  </nav>
+
+  <h1>Motion</h1>
+  <div class="sub">Detection runs always and is sent as an ONVIF event. Add a webhook, MQTT, or SD snapshots below.</div>
+
+  <div class="group">
+    <h2>Status</h2>
+    <div class="field"><span class="label">Current</span>
+      <span id="state" class="badge off">—</span></div>
+    <div class="chk"><input type="checkbox" id="armed"><label for="armed">Actions armed (events, webhook, MQTT, snapshot, voice) — also toggleable via MQTT/Home Assistant</label></div>
+    <div class="field"><span class="label">Live level (‰ of zone moving; rest ≈ 0)</span>
+      <span id="level" style="font-variant-numeric:tabular-nums;font-weight:600">—</span></div>
+    <div class="slider">
+      <div class="top"><span>Threshold ‰ (lower = more sensitive)</span><output id="thrOut">—</output></div>
+      <input type="range" id="thr" min="1" max="300" step="1">
+    </div>
+    <div class="row-input"><label for="cell_thr">Per-cell gate (advanced; raise if idle noise triggers, e.g. at night)</label>
+      <input type="number" id="cell_thr" min="100" max="60000" step="100"></div>
+  </div>
+
+  <div class="group">
+    <h2>Detection zones</h2>
+    <div class="stage" id="stage">
+      <img id="prev" alt="Live preview" src="/stream.mjpg">
+      <canvas id="cv"></canvas>
+    </div>
+    <div class="sub" style="margin-top:10px">Drag to add a zone where motion should be detected (up to 4). Click inside a zone to remove it. No zones = whole frame.</div>
+    <div class="actions" style="margin-top:8px">
+      <button class="btn secondary" id="zclear" type="button">Clear zones</button>
+    </div>
+  </div>
+
+  <div class="group">
+    <h2>General</h2>
+    <div class="row-input"><label for="name">Camera name (used in events, MQTT, filenames)</label>
+      <input type="text" id="name" placeholder="gc3"></div>
+  </div>
+
+  <div class="group">
+    <h2>Webhook</h2>
+    <div class="row-input"><label for="webhook">POST URL on motion start/stop (empty = off)</label>
+      <input type="text" id="webhook" placeholder="http://192.168.2.6:8123/api/webhook/xyz"></div>
+  </div>
+
+  <div class="group">
+    <h2>MQTT (Home Assistant / NVR)</h2>
+    <div class="chk"><input type="checkbox" id="mqtt_en"><label for="mqtt_en">Enable MQTT publish</label></div>
+    <div class="row-input"><label for="mqtt_host">Broker host</label>
+      <input type="text" id="mqtt_host" placeholder="192.168.2.6"></div>
+    <div class="row-input"><label for="mqtt_port">Broker port</label>
+      <input type="number" id="mqtt_port" value="1883"></div>
+    <div class="row-input"><label for="mqtt_user">Username (optional)</label>
+      <input type="text" id="mqtt_user"></div>
+    <div class="row-input"><label for="mqtt_pass">Password (leave blank to keep)</label>
+      <input type="password" id="mqtt_pass"></div>
+    <div class="row-input"><label for="mqtt_topic">State topic (payload ON/OFF, retained)</label>
+      <input type="text" id="mqtt_topic" placeholder="gc3/motion"></div>
+  </div>
+
+  <div class="group">
+    <h2>Snapshot</h2>
+    <div class="chk"><input type="checkbox" id="snap"><label for="snap">Save a JPEG to the SD card on motion start</label></div>
+  </div>
+
+  <div class="group">
+    <h2>Voice announcement</h2>
+    <div class="chk"><input type="checkbox" id="sound_en"><label for="sound_en">Speak on the camera speaker when motion starts</label></div>
+    <div class="row-input"><label for="sound_lang">Language</label>
+      <select id="sound_lang">
+        <option value="de">Deutsch</option>
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+        <option value="es">Español</option>
+        <option value="it">Italiano</option>
+        <option value="nl">Nederlands</option>
+      </select></div>
+    <div class="sub" style="margin-top:6px">Plays “Motion detected. Recording started.” (min. 8 s apart).</div>
+  </div>
+
+  <div class="actions">
+    <button class="btn primary" id="save" type="button">Save</button>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<script>
+(function(){
+  var root=document.documentElement, t=localStorage.getItem('theme');
+  if(t==='dark')root.classList.add('theme-dark'); else if(t==='light')root.classList.add('theme-light');
+  document.getElementById('themeToggle').onclick=function(){
+    var d=getComputedStyle(root).getPropertyValue('--bg').trim().indexOf('#0')===0;
+    root.classList.remove('theme-dark','theme-light');
+    root.classList.add(d?'theme-light':'theme-dark');
+    localStorage.setItem('theme', d?'light':'dark');
+  };
+})();
+var $=function(id){return document.getElementById(id);};
+
+/* ---- detection-zone editor (per-mille rectangles, up to 4) ---- */
+var zstage=$('stage'), zcv=$('cv'), zctx=zcv.getContext('2d');
+var zrects=[], zdrag=null;
+function zsize(){ var r=zstage.getBoundingClientRect(); zcv.width=r.width; zcv.height=r.height; zdraw(); }
+function ztoPM(ev){ var r=zcv.getBoundingClientRect();
+  return { x:Math.round((ev.clientX-r.left)/r.width*1000), y:Math.round((ev.clientY-r.top)/r.height*1000) }; }
+function zpmRect(x0,y0,x1,y1){ return { x:Math.min(x0,x1), y:Math.min(y0,y1), w:Math.abs(x1-x0), h:Math.abs(y1-y0) }; }
+function zdraw(){
+  zctx.clearRect(0,0,zcv.width,zcv.height);
+  var sx=zcv.width/1000, sy=zcv.height/1000; zctx.lineWidth=2;
+  zrects.forEach(function(R,i){
+    zctx.fillStyle='rgba(37,99,235,0.28)'; zctx.strokeStyle='#2563eb';
+    zctx.fillRect(R.x*sx,R.y*sy,R.w*sx,R.h*sy); zctx.strokeRect(R.x*sx,R.y*sy,R.w*sx,R.h*sy);
+    zctx.fillStyle='#fff'; zctx.font='14px system-ui'; zctx.fillText((i+1),R.x*sx+4,R.y*sy+16);
+  });
+  if(zdrag){ var R=zpmRect(zdrag.x0,zdrag.y0,zdrag.x1,zdrag.y1); zctx.strokeStyle='#4caf50';
+    zctx.strokeRect(R.x*sx,R.y*sy,R.w*sx,R.h*sy); }
+}
+function zhit(pm){ for(var i=zrects.length-1;i>=0;i--){ var R=zrects[i];
+  if(pm.x>=R.x&&pm.x<=R.x+R.w&&pm.y>=R.y&&pm.y<=R.y+R.h) return i; } return -1; }
+zcv.addEventListener('pointerdown',function(ev){ zcv.setPointerCapture(ev.pointerId);
+  var pm=ztoPM(ev), h=zhit(pm);
+  if(h>=0){ zrects.splice(h,1); zdraw(); return; }
+  if(zrects.length>=4) return;
+  zdrag={x0:pm.x,y0:pm.y,x1:pm.x,y1:pm.y}; });
+zcv.addEventListener('pointermove',function(ev){ if(!zdrag) return; var pm=ztoPM(ev); zdrag.x1=pm.x; zdrag.y1=pm.y; zdraw(); });
+zcv.addEventListener('pointerup',function(){ if(!zdrag) return;
+  var R=zpmRect(zdrag.x0,zdrag.y0,zdrag.x1,zdrag.y1); zdrag=null;
+  if(R.w>20&&R.h>20) zrects.push(R); zdraw(); });
+$('zclear').onclick=function(){ zrects=[]; zdraw(); };
+function zonesCsv(){ return zrects.map(function(R){ return R.x+','+R.y+','+(R.x+R.w)+','+(R.y+R.h); }).join(';'); }
+function zonesLoad(s){ zrects=[]; if(s){ s.split(';').forEach(function(p){ var a=p.split(',').map(Number);
+  if(a.length===4){ zrects.push({x:a[0],y:a[1],w:a[2]-a[0],h:a[3]-a[1]}); } }); } zdraw(); }
+window.addEventListener('resize',zsize); $('prev').addEventListener('load',zsize); zsize();
+
+function setState(on){ var b=$('state'); b.textContent=on?'Motion':'Idle';
+  b.className='badge '+(on?'on':'off'); }
+$('thr').oninput=function(){ $('thrOut').textContent=this.value; };
+function load(){
+  fetch('/api/motion').then(function(r){return r.json();}).then(function(d){
+    setState(d.state);
+    $('thr').value=d.threshold; $('thrOut').textContent=d.threshold;
+    $('cell_thr').value=d.cell_thr||2000;
+    $('name').value=d.name||''; $('webhook').value=d.webhook||'';
+    $('mqtt_en').checked=!!d.mqtt_en; $('mqtt_host').value=d.mqtt_host||'';
+    $('mqtt_port').value=d.mqtt_port||1883; $('mqtt_user').value=d.mqtt_user||'';
+    $('mqtt_topic').value=d.mqtt_topic||'gc3/motion'; $('snap').checked=!!d.snap;
+    zonesLoad(d.zones||'');
+    $('armed').checked=(d.armed!==0); $('sound_en').checked=!!d.sound_en; $('sound_lang').value=d.sound_lang||'de';
+  }).catch(function(){});
+}
+function poll(){ fetch('/api/motion').then(function(r){return r.json();})
+  .then(function(d){ setState(d.state);
+    if(d.level!==undefined){ var L=$('level'); L.textContent=d.level;
+      L.style.color = d.level > ($('thr').value|0) ? 'var(--ok)' : 'var(--muted)'; }
+  }).catch(function(){}); }
+$('save').onclick=function(){
+  var p=new URLSearchParams();
+  p.set('threshold',$('thr').value); p.set('cell_thr',$('cell_thr').value);
+  p.set('name',$('name').value);
+  p.set('webhook',$('webhook').value); p.set('mqtt_en',$('mqtt_en').checked?'1':'0');
+  p.set('mqtt_host',$('mqtt_host').value); p.set('mqtt_port',$('mqtt_port').value);
+  p.set('mqtt_user',$('mqtt_user').value);
+  if($('mqtt_pass').value) p.set('mqtt_pass',$('mqtt_pass').value);
+  p.set('mqtt_topic',$('mqtt_topic').value); p.set('snap',$('snap').checked?'1':'0');
+  p.set('zones',zonesCsv());
+  p.set('armed',$('armed').checked?'1':'0'); p.set('sound_en',$('sound_en').checked?'1':'0'); p.set('sound_lang',$('sound_lang').value);
+  fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+   .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; $('mqtt_pass').value=''; })
+   .catch(function(){ var m=$('msg'); m.className='err'; m.textContent='Save failed.'; });
+};
+load(); setInterval(poll,1500);
+</script>
+</body>
+</html>

@@ -1,0 +1,521 @@
+/*
+ * motion_notify.c — actions on a motion start/stop transition:
+ *   - HTTP webhook  (POST a small JSON to a user URL)
+ *   - MQTT publish  (minimal MQTT 3.1.1 QoS0 publisher, no external lib)
+ *   - snapshot      (write a timestamped JPEG to the SD card)
+ *
+ * The ONVIF motion detector (onvif_events.c) calls motion_notify(on) on each
+ * transition. Each notification runs in a short-lived detached thread so the
+ * detector is never blocked by the network. All three actions are independent
+ * and off by default; they are configured from ipcd.conf / the web UI.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <time.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <errno.h>
+
+#include "ipcd.h"
+#include "motion_sounds.h"
+
+/* ---------------- configuration ---------------- */
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_name[40]      = "gc3";
+static char g_webhook[200]  = "";              /* http://host[:port]/path, empty=off */
+static int  g_mqtt_en       = 0;
+static char g_mqtt_host[80] = "";
+static int  g_mqtt_port     = 1883;
+static char g_mqtt_user[64] = "";
+static char g_mqtt_pass[64] = "";
+static char g_mqtt_topic[120] = "gc3/motion";
+static int  g_snap_en       = 0;
+static char g_snap_dir[80]  = "/tmp/sd/motion";
+static int  g_sound_en      = 0;               /* speak on motion start */
+static char g_sound_lang[8] = "de";            /* announcement language */
+
+#define CPY(dst, src) do { pthread_mutex_lock(&g_lock); \
+    snprintf(dst, sizeof(dst), "%s", (src) ? (src) : ""); \
+    pthread_mutex_unlock(&g_lock); } while (0)
+
+void motion_cfg_name(const char *v)      { CPY(g_name, v); }
+void motion_cfg_webhook(const char *v)   { CPY(g_webhook, v); }
+void motion_cfg_mqtt_en(int v)           { g_mqtt_en = v ? 1 : 0; }
+void motion_cfg_mqtt_host(const char *v) { CPY(g_mqtt_host, v); }
+void motion_cfg_mqtt_port(int v)         { if (v > 0 && v < 65536) g_mqtt_port = v; }
+void motion_cfg_mqtt_user(const char *v) { CPY(g_mqtt_user, v); }
+void motion_cfg_mqtt_pass(const char *v) { CPY(g_mqtt_pass, v); }
+void motion_cfg_mqtt_topic(const char *v){ CPY(g_mqtt_topic, v); }
+void motion_cfg_snap(int v)              { g_snap_en = v ? 1 : 0; }
+void motion_cfg_sound_en(int v)          { g_sound_en = v ? 1 : 0; }
+void motion_cfg_sound_lang(const char *v){ CPY(g_sound_lang, v); }
+int         motion_cfg_get_sound_en(void){ return g_sound_en; }
+const char *motion_cfg_get_sound_lang(void){ return g_sound_lang; }
+
+const char *motion_cfg_get_webhook(void) { return g_webhook; }
+int         motion_cfg_get_mqtt_en(void) { return g_mqtt_en; }
+const char *motion_cfg_get_mqtt_host(void){ return g_mqtt_host; }
+int         motion_cfg_get_mqtt_port(void){ return g_mqtt_port; }
+const char *motion_cfg_get_mqtt_topic(void){ return g_mqtt_topic; }
+int         motion_cfg_get_snap(void)    { return g_snap_en; }
+const char *motion_cfg_get_name(void)    { return g_name; }
+const char *motion_cfg_get_mqtt_user(void){ return g_mqtt_user; }
+const char *motion_cfg_get_mqtt_pass(void){ return g_mqtt_pass; }
+
+/* ---------------- tcp helper ---------------- */
+static int tcp_connect(const char *host, int port, int timeout_s)
+{
+    char portstr[8]; snprintf(portstr, sizeof(portstr), "%d", port);
+    struct addrinfo hints, *res = NULL, *rp;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, portstr, &hints, &res) != 0 || !res) return -1;
+    int fd = -1;
+    for (rp = res; rp; rp = rp->ai_next) {
+        fd = socket(rp->ai_family, rp->ai_socktype, 0);
+        if (fd < 0) continue;
+        struct timeval tv = { timeout_s, 0 };
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) break;
+        close(fd); fd = -1;
+    }
+    freeaddrinfo(res);
+    return fd;
+}
+
+static int write_all(int fd, const void *buf, size_t len)
+{
+    const char *p = buf; size_t off = 0;
+    while (off < len) {
+        ssize_t n = write(fd, p + off, len - off);
+        if (n <= 0) return -1;
+        off += (size_t)n;
+    }
+    return 0;
+}
+
+/* ---------------- webhook (HTTP POST) ---------------- */
+/* Parse http://host[:port]/path into parts. Returns 0 on success. */
+static int parse_url(const char *url, char *host, size_t hcap, int *port, char *path, size_t pcap)
+{
+    if (strncmp(url, "http://", 7) != 0) return -1;
+    const char *h = url + 7;
+    const char *slash = strchr(h, '/');
+    const char *colon = strchr(h, ':');
+    const char *hostend = slash ? slash : h + strlen(h);
+    if (colon && colon < hostend) {
+        size_t hl = (size_t)(colon - h); if (hl >= hcap) hl = hcap - 1;
+        memcpy(host, h, hl); host[hl] = 0;
+        *port = atoi(colon + 1);
+    } else {
+        size_t hl = (size_t)(hostend - h); if (hl >= hcap) hl = hcap - 1;
+        memcpy(host, h, hl); host[hl] = 0;
+        *port = 80;
+    }
+    snprintf(path, pcap, "%s", slash ? slash : "/");
+    return 0;
+}
+
+static void do_webhook(const char *url, int on, time_t t)
+{
+    char host[120], path[160]; int port = 80;
+    if (parse_url(url, host, sizeof(host), &port, path, sizeof(path)) != 0) return;
+    char iso[32]; struct tm lt; localtime_r(&t, &lt);
+    strftime(iso, sizeof(iso), "%Y-%m-%dT%H:%M:%S", &lt);
+    char body[220];
+    int blen = snprintf(body, sizeof(body),
+        "{\"camera\":\"%s\",\"motion\":%s,\"time\":\"%s\"}",
+        motion_cfg_get_name(), on ? "true" : "false", iso);
+    char req[512];
+    int rlen = snprintf(req, sizeof(req),
+        "POST %s HTTP/1.0\r\nHost: %s\r\nContent-Type: application/json\r\n"
+        "Content-Length: %d\r\nConnection: close\r\n\r\n%s",
+        path, host, blen, body);
+    int fd = tcp_connect(host, port, 4);
+    if (fd < 0) { fprintf(stderr, "[notify] webhook connect %s:%d failed\n", host, port); return; }
+    write_all(fd, req, (size_t)rlen);
+    close(fd);
+    fprintf(stderr, "[notify] webhook sent (motion=%d)\n", on);
+}
+
+/* ---------------- minimal MQTT 3.1.1 publisher ---------------- */
+static int mqtt_remlen(unsigned char *out, int len)   /* encode remaining length */
+{
+    int n = 0;
+    do { unsigned char b = len % 128; len /= 128; if (len) b |= 0x80; out[n++] = b; } while (len);
+    return n;
+}
+static int mqtt_putstr(unsigned char *p, const char *s)
+{
+    int l = (int)strlen(s);
+    p[0] = (l >> 8) & 0xff; p[1] = l & 0xff;
+    memcpy(p + 2, s, l);
+    return l + 2;
+}
+
+static void do_mqtt(int on)
+{
+    char host[80], user[64], pass[64], topic[120]; int port;
+    pthread_mutex_lock(&g_lock);
+    snprintf(host, sizeof(host), "%s", g_mqtt_host);
+    snprintf(user, sizeof(user), "%s", g_mqtt_user);
+    snprintf(pass, sizeof(pass), "%s", g_mqtt_pass);
+    snprintf(topic, sizeof(topic), "%s", g_mqtt_topic);
+    port = g_mqtt_port;
+    pthread_mutex_unlock(&g_lock);
+    if (!host[0]) return;
+
+    int fd = tcp_connect(host, port, 4);
+    if (fd < 0) { fprintf(stderr, "[notify] mqtt connect %s:%d failed\n", host, port); return; }
+
+    /* CONNECT */
+    unsigned char vh[400]; int n = 0;
+    n += mqtt_putstr(vh + n, "MQTT");          /* protocol name */
+    vh[n++] = 0x04;                            /* protocol level 3.1.1 */
+    int cf = 0x02;                             /* clean session */
+    if (user[0]) cf |= 0x80;
+    if (user[0] && pass[0]) cf |= 0x40;
+    vh[n++] = (unsigned char)cf;
+    vh[n++] = 0x00; vh[n++] = 0x3c;            /* keepalive 60s */
+    char cid[48]; snprintf(cid, sizeof(cid), "ipcd-%ld", (long)getpid());
+    n += mqtt_putstr(vh + n, cid);
+    if (user[0]) n += mqtt_putstr(vh + n, user);
+    if (user[0] && pass[0]) n += mqtt_putstr(vh + n, pass);
+    unsigned char hdr[8]; int hl;
+    unsigned char rl[4]; int rln = mqtt_remlen(rl, n);
+    hdr[0] = 0x10; memcpy(hdr + 1, rl, rln); hl = 1 + rln;
+    if (write_all(fd, hdr, hl) || write_all(fd, vh, n)) { close(fd); return; }
+    /* read CONNACK (best effort) */
+    unsigned char ack[4]; (void)!read(fd, ack, sizeof(ack));
+
+    /* PUBLISH (QoS0, retained) */
+    const char *payload = on ? "ON" : "OFF";
+    n = 0;
+    n += mqtt_putstr(vh + n, topic);
+    int plen = (int)strlen(payload);
+    memcpy(vh + n, payload, plen); n += plen;
+    rln = mqtt_remlen(rl, n);
+    hdr[0] = 0x30 | 0x01;                      /* PUBLISH | retain */
+    memcpy(hdr + 1, rl, rln); hl = 1 + rln;
+    write_all(fd, hdr, hl); write_all(fd, vh, n);
+
+    /* DISCONNECT */
+    unsigned char dc[2] = { 0xE0, 0x00 };
+    write_all(fd, dc, 2);
+    close(fd);
+    fprintf(stderr, "[notify] mqtt published %s -> %s\n", payload, topic);
+}
+
+/* ---------------- snapshot to SD ---------------- */
+static void do_snapshot(time_t t)
+{
+    char dir[80];
+    pthread_mutex_lock(&g_lock); snprintf(dir, sizeof(dir), "%s", g_snap_dir); pthread_mutex_unlock(&g_lock);
+    /* only if the SD is mounted */
+    if (access("/tmp/sd", W_OK) != 0) { fprintf(stderr, "[notify] snapshot: no SD\n"); return; }
+    char cmd[120]; snprintf(cmd, sizeof(cmd), "mkdir -p '%s'", dir); (void)!system(cmd);
+    uint8_t *buf = NULL; size_t len = 0;
+    if (snapshot_get_jpeg(&buf, &len) != 0 || !buf) { fprintf(stderr, "[notify] snapshot: capture failed\n"); return; }
+    char fn[160]; struct tm lt; localtime_r(&t, &lt);
+    char ts[24]; strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &lt);
+    snprintf(fn, sizeof(fn), "%s/motion-%s.jpg", dir, ts);
+    int fd = open(fn, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) { write_all(fd, buf, len); close(fd); fprintf(stderr, "[notify] snapshot saved %s (%zu B)\n", fn, len); }
+    free(buf);
+}
+
+/* ---------------- voice announcement on motion ---------------- */
+/* Play the selected-language G.711 clip on the speaker, paced in real time
+ * so the audio-out ring buffer (~1 s) never overflows. Throttled so repeated
+ * motion starts don't stack announcements. */
+static void do_sound(void)
+{
+    char lang[8];
+    pthread_mutex_lock(&g_lock);
+    snprintf(lang, sizeof(lang), "%s", g_sound_lang);
+    pthread_mutex_unlock(&g_lock);
+
+    if (!audio_out_is_available()) return;
+
+    static time_t last_play = 0;
+    time_t now = time(NULL);
+    if (now - last_play < 8) return;      /* min 8 s between announcements */
+    last_play = now;
+
+    const unsigned char *data = NULL; unsigned int len = 0;
+    for (unsigned i = 0; i < MOTION_SOUNDS_N; i++)
+        if (!strcmp(motion_sounds[i].lang, lang)) {
+            data = motion_sounds[i].data; len = motion_sounds[i].len; break;
+        }
+    if (!data && MOTION_SOUNDS_N > 0) {   /* fall back to first language */
+        data = motion_sounds[0].data; len = motion_sounds[0].len;
+    }
+    if (!data) return;
+
+    /* 8 kHz µ-law: 800 bytes = 100 ms. Push a chunk, then sleep slightly
+     * less than real time so the ring stays fed but never overflows. */
+    unsigned int off = 0;
+    while (off < len) {
+        unsigned int chunk = (len - off > 800) ? 800 : (len - off);
+        audio_out_push_g711(AUDIO_CODEC_G711U, data + off, chunk);
+        off += chunk;
+        usleep(90 * 1000);
+    }
+}
+
+/* ---------------- worker ---------------- */
+struct job { int on; time_t t; };
+
+static void *worker(void *arg)
+{
+    struct job *j = arg;
+    char webhook[200]; int mqtt_en, snap_en, sound_en;
+    pthread_mutex_lock(&g_lock);
+    snprintf(webhook, sizeof(webhook), "%s", g_webhook);
+    mqtt_en = g_mqtt_en; snap_en = g_snap_en; sound_en = g_sound_en;
+    pthread_mutex_unlock(&g_lock);
+
+    if (webhook[0]) do_webhook(webhook, j->on, j->t);
+    if (mqtt_en)    do_mqtt(j->on);
+    if (snap_en && j->on) do_snapshot(j->t);   /* snapshot on motion START only */
+    if (sound_en && j->on) do_sound();         /* announce on motion START only */
+    free(j);
+    return NULL;
+}
+
+void motion_notify(int on)
+{
+    /* nothing to do? skip the thread */
+    if (!g_webhook[0] && !g_mqtt_en && !g_snap_en && !g_sound_en) return;
+    struct job *j = malloc(sizeof(*j));
+    if (!j) return;
+    j->on = on; j->t = time(NULL);
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, worker, j) != 0) { free(j); return; }
+    pthread_detach(tid);
+}
+
+/* HA MQTT discovery: publish a retained binary_sensor config once at boot so
+ * Home Assistant auto-creates the motion sensor. Best-effort. */
+void motion_notify_init(void)
+{
+    if (!g_mqtt_en || !g_mqtt_host[0]) return;
+    char host[80], user[64], pass[64], name[40], topic[120]; int port;
+    pthread_mutex_lock(&g_lock);
+    snprintf(host, sizeof(host), "%s", g_mqtt_host);
+    snprintf(user, sizeof(user), "%s", g_mqtt_user);
+    snprintf(pass, sizeof(pass), "%s", g_mqtt_pass);
+    snprintf(name, sizeof(name), "%s", g_name);
+    snprintf(topic, sizeof(topic), "%s", g_mqtt_topic);
+    port = g_mqtt_port;
+    pthread_mutex_unlock(&g_lock);
+
+    int fd = tcp_connect(host, port, 4);
+    if (fd < 0) return;
+    unsigned char vh[600]; int n = 0;
+    n += mqtt_putstr(vh + n, "MQTT"); vh[n++] = 0x04;
+    int cf = 0x02; if (user[0]) cf |= 0x80; if (user[0] && pass[0]) cf |= 0x40;
+    vh[n++] = (unsigned char)cf; vh[n++] = 0x00; vh[n++] = 0x3c;
+    char cid[48]; snprintf(cid, sizeof(cid), "ipcd-d-%ld", (long)getpid());
+    n += mqtt_putstr(vh + n, cid);
+    if (user[0]) n += mqtt_putstr(vh + n, user);
+    if (user[0] && pass[0]) n += mqtt_putstr(vh + n, pass);
+    unsigned char hdr[8]; unsigned char rl[4];
+    int rln = mqtt_remlen(rl, n); hdr[0] = 0x10; memcpy(hdr+1, rl, rln);
+    if (write_all(fd, hdr, 1+rln) || write_all(fd, vh, n)) { close(fd); return; }
+    unsigned char ack[4]; (void)!read(fd, ack, sizeof(ack));
+
+    char dtopic[160], payload[400];
+    snprintf(dtopic, sizeof(dtopic), "homeassistant/binary_sensor/%s_motion/config", name);
+    snprintf(payload, sizeof(payload),
+        "{\"name\":\"Motion\",\"uniq_id\":\"%s_motion\",\"dev_cla\":\"motion\","
+        "\"stat_t\":\"%s\",\"pl_on\":\"ON\",\"pl_off\":\"OFF\","
+        "\"dev\":{\"ids\":[\"ipcd_%s\"],\"name\":\"%s\",\"mf\":\"ipcd\",\"mdl\":\"GNCC GC3\"}}",
+        name, topic, name, name);
+    n = 0; n += mqtt_putstr(vh + n, dtopic);
+    int pl = (int)strlen(payload); memcpy(vh + n, payload, pl); n += pl;
+    rln = mqtt_remlen(rl, n); hdr[0] = 0x30 | 0x01; memcpy(hdr+1, rl, rln);
+    write_all(fd, hdr, 1+rln); write_all(fd, vh, n);
+    unsigned char dc[2] = { 0xE0, 0x00 }; write_all(fd, dc, 2);
+    close(fd);
+    fprintf(stderr, "[notify] HA discovery published for '%s'\n", name);
+}
+
+/* ================= persistent MQTT subscriber ==================
+ * One long-lived connection that lets Home Assistant (or any MQTT
+ * client) arm/disarm the motion ACTIONS. It:
+ *   - subscribes to  <topic>/set         (payload ON / OFF)
+ *   - publishes a retained HA switch discovery for an arm switch
+ *   - publishes the current armed state (retained) to <topic>/armed
+ * Detection itself keeps running; only the actions are gated
+ * (see g_md_armed in onvif_events.c). Reconnects on drop. */
+static int       g_sub_run = 0;
+static pthread_t g_sub_tid;
+static int       g_sub_started = 0;
+
+/* Publish a retained string to a topic on an open connection. */
+static int mqtt_pub(int fd, const char *topic, const char *payload, int retain)
+{
+    unsigned char vh[700]; int n = 0;
+    n += mqtt_putstr(vh + n, topic);
+    int pl = (int)strlen(payload);
+    if (n + pl > (int)sizeof(vh)) return -1;
+    memcpy(vh + n, payload, pl); n += pl;
+    unsigned char hdr[8], rl[4]; int rln = mqtt_remlen(rl, n);
+    hdr[0] = 0x30 | (retain ? 0x01 : 0x00);
+    memcpy(hdr + 1, rl, rln);
+    if (write_all(fd, hdr, 1 + rln) || write_all(fd, vh, n)) return -1;
+    return 0;
+}
+
+static void sub_publish_state(int fd, const char *topic_base)
+{
+    char st[160];
+    snprintf(st, sizeof(st), "%s/armed", topic_base);
+    mqtt_pub(fd, st, motion_get_armed() ? "ON" : "OFF", 1);
+}
+
+static void *mqtt_sub_thread(void *arg)
+{
+    (void)arg;
+    while (g_sub_run) {
+        char host[80], user[64], pass[64], name[40], topic[120]; int port, en;
+        pthread_mutex_lock(&g_lock);
+        en = g_mqtt_en;
+        snprintf(host, sizeof(host), "%s", g_mqtt_host);
+        snprintf(user, sizeof(user), "%s", g_mqtt_user);
+        snprintf(pass, sizeof(pass), "%s", g_mqtt_pass);
+        snprintf(name, sizeof(name), "%s", g_name);
+        snprintf(topic, sizeof(topic), "%s", g_mqtt_topic);
+        port = g_mqtt_port;
+        pthread_mutex_unlock(&g_lock);
+
+        if (!en || !host[0]) { sleep(5); continue; }
+
+        int fd = tcp_connect(host, port, 4);
+        if (fd < 0) { sleep(5); continue; }
+
+        /* CONNECT, keepalive 60 s */
+        unsigned char vh[700]; int n = 0;
+        n += mqtt_putstr(vh + n, "MQTT"); vh[n++] = 0x04;
+        int cf = 0x02; if (user[0]) cf |= 0x80; if (user[0] && pass[0]) cf |= 0x40;
+        vh[n++] = (unsigned char)cf; vh[n++] = 0x00; vh[n++] = 0x3c;
+        char cid[48]; snprintf(cid, sizeof(cid), "ipcd-sub-%ld", (long)getpid());
+        n += mqtt_putstr(vh + n, cid);
+        if (user[0]) n += mqtt_putstr(vh + n, user);
+        if (user[0] && pass[0]) n += mqtt_putstr(vh + n, pass);
+        unsigned char hdr[8], rl[4]; int rln = mqtt_remlen(rl, n);
+        hdr[0] = 0x10; memcpy(hdr + 1, rl, rln);
+        if (write_all(fd, hdr, 1 + rln) || write_all(fd, vh, n)) { close(fd); sleep(5); continue; }
+        unsigned char ack[4];
+        if (read(fd, ack, 4) != 4 || ack[0] != 0x20 || ack[3] != 0) { close(fd); sleep(5); continue; }
+
+        /* SUBSCRIBE to <topic>/set, packet id 1, QoS 0 */
+        char cmd[160]; snprintf(cmd, sizeof(cmd), "%s/set", topic);
+        n = 0; vh[n++] = 0x00; vh[n++] = 0x01;          /* packet id */
+        n += mqtt_putstr(vh + n, cmd); vh[n++] = 0x00;  /* QoS 0 */
+        rln = mqtt_remlen(rl, n); hdr[0] = 0x82; memcpy(hdr + 1, rl, rln);
+        if (write_all(fd, hdr, 1 + rln) || write_all(fd, vh, n)) { close(fd); sleep(5); continue; }
+
+        /* HA switch discovery (retained) + current state */
+        char dtopic[180], payload[460];
+        snprintf(dtopic, sizeof(dtopic),
+                 "homeassistant/switch/%s_md_armed/config", name);
+        snprintf(payload, sizeof(payload),
+            "{\"name\":\"Motion detection\",\"uniq_id\":\"%s_md_armed\","
+            "\"cmd_t\":\"%s/set\",\"stat_t\":\"%s/armed\","
+            "\"pl_on\":\"ON\",\"pl_off\":\"OFF\",\"ic\":\"mdi:motion-sensor\","
+            "\"dev\":{\"ids\":[\"ipcd_%s\"],\"name\":\"%s\",\"mf\":\"ipcd\",\"mdl\":\"GNCC GC3\"}}",
+            name, topic, topic, name, name);
+        mqtt_pub(fd, dtopic, payload, 1);
+        sub_publish_state(fd, topic);
+        fprintf(stderr, "[notify] MQTT arm-switch ready (%s/set)\n", topic);
+
+        /* read loop with ~30 s idle ping */
+        struct timeval tv = { .tv_sec = 30, .tv_usec = 0 };
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        int alive = 1;
+        while (g_sub_run && alive) {
+            /* re-check config: if MQTT turned off or host changed, drop */
+            pthread_mutex_lock(&g_lock);
+            int still = g_mqtt_en && !strcmp(host, g_mqtt_host) && port == g_mqtt_port;
+            pthread_mutex_unlock(&g_lock);
+            if (!still) break;
+
+            unsigned char b;
+            ssize_t r = recv(fd, &b, 1, 0);
+            if (r == 0) { alive = 0; break; }
+            if (r < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    unsigned char ping[2] = { 0xC0, 0x00 };   /* PINGREQ */
+                    if (write_all(fd, ping, 2)) { alive = 0; }
+                    continue;
+                }
+                if (errno == EINTR) continue;
+                alive = 0; break;
+            }
+            /* remaining length (varint) */
+            int rem = 0, mult = 1, k = 0; unsigned char rb;
+            do {
+                if (recv(fd, &rb, 1, 0) != 1) { alive = 0; break; }
+                rem += (rb & 0x7f) * mult; mult *= 128;
+            } while ((rb & 0x80) && ++k < 4);
+            if (!alive) break;
+            if (rem < 0 || rem > (int)sizeof(vh)) {        /* drain oversized */
+                while (rem > 0) { unsigned char junk[256];
+                    ssize_t d = recv(fd, junk, rem > 256 ? 256 : rem, 0);
+                    if (d <= 0) { alive = 0; break; } rem -= (int)d; }
+                continue;
+            }
+            int got = 0;
+            while (got < rem) {
+                ssize_t d = recv(fd, vh + got, rem - got, 0);
+                if (d <= 0) { alive = 0; break; } got += (int)d;
+            }
+            if (!alive) break;
+
+            unsigned char type = b & 0xf0;
+            if (type == 0x30) {   /* PUBLISH (QoS 0 expected) */
+                int tl = (vh[0] << 8) | vh[1];
+                if (tl + 2 <= rem) {
+                    char ptopic[160]; int cl = tl < 159 ? tl : 159;
+                    memcpy(ptopic, vh + 2, cl); ptopic[cl] = 0;
+                    const char *msg = (const char *)vh + 2 + tl;
+                    int mlen = rem - 2 - tl;
+                    if (!strcmp(ptopic, cmd)) {
+                        int on = (mlen >= 2 && (msg[0]=='O'||msg[0]=='o') &&
+                                  (msg[1]=='N'||msg[1]=='n'));
+                        int off = (mlen >= 3 && (msg[0]=='O'||msg[0]=='o') &&
+                                   (msg[1]=='F'||msg[1]=='f'));
+                        if (on || off) {
+                            motion_set_armed(on ? 1 : 0);
+                            cfg_set_key("md_armed", on ? "1" : "0");
+                            sub_publish_state(fd, topic);
+                        }
+                    }
+                }
+            }
+            /* PINGRESP (0xD0) and SUBACK (0x90) need no action */
+        }
+        close(fd);
+        if (g_sub_run) sleep(3);
+    }
+    return NULL;
+}
+
+void motion_mqtt_start(void)
+{
+    if (g_sub_started) return;
+    g_sub_run = 1;
+    if (pthread_create(&g_sub_tid, NULL, mqtt_sub_thread, NULL) != 0) { g_sub_run = 0; return; }
+    g_sub_started = 1;
+}

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OSD – GC3-FullFW</title>
+<style>
+  :root { --fg:#1a1a1a; --bg:#fafafa; --card:#fff; --line:#e5e7eb;
+    --muted:#6b7280; --accent:#2563eb; --ok:#059669; --err:#dc2626;
+    --warn:#d97706; --input-bg:#fff; --input-fg:#111; }
+  @media (prefers-color-scheme: dark) { :root:not(.theme-light) {
+    --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; } }
+  html.theme-dark { --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--fg); }
+  .wrap { max-width:680px; margin:0 auto; padding:18px; }
+  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line); align-items:center; flex-wrap:wrap; }
+  nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
+    text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+  nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  .theme-toggle { background:transparent; border:1px solid var(--line); color:var(--muted);
+    padding:6px 10px; border-radius:6px; font-size:.78rem; cursor:pointer; margin-left:8px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
+  .group { background:var(--card); border:1px solid var(--line); border-radius:10px;
+    padding:14px 16px; margin-bottom:12px; }
+  .group h2 { font-size:.95rem; margin:0 0 10px; font-weight:600; }
+  .row-input { display:flex; flex-direction:column; gap:6px; padding:8px 0; }
+  .row-input + .row-input { border-top:1px dashed var(--line); }
+  .row-input > label { font-size:.88rem; color:var(--muted); }
+  .row-input input[type=text], .row-input input[type=number], .row-input select {
+    width:100%; padding:10px 12px; font-size:.95rem; background:var(--input-bg);
+    color:var(--input-fg); border:1px solid var(--line); border-radius:8px; }
+  .row-input input:focus, .row-input select:focus { outline:none; border-color:var(--accent); }
+  .two { display:flex; gap:10px; } .two > div { flex:1; }
+  .chk { display:flex; align-items:center; gap:8px; padding:8px 0; font-size:.9rem; }
+  .chk + .chk { border-top:1px dashed var(--line); }
+  .note { font-size:.78rem; color:var(--warn); margin-top:4px; }
+  .actions { display:flex; gap:8px; margin-top:14px; }
+  button.btn { flex:1; padding:11px; border:none; border-radius:8px; font-size:.95rem; font-weight:600; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; }
+  #msg { margin-top:12px; font-size:.88rem; min-height:1.2em; }
+  #msg.ok { color:var(--ok); } #msg.err { color:var(--err); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a href="/">Wifi</a>
+    <a href="/stats">Stats</a>
+    <a href="/config">Settings</a>
+    <a href="/image">Image</a>
+    <a href="/mask">Privacy</a>
+    <a href="/motion">Motion</a>
+    <a href="/osd" class="active">OSD</a>
+    
+    <a href="/talk">Talk</a><a href="/auth">Auth</a>
+    <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
+  </nav>
+
+  <h1>OSD overlay</h1>
+  <div class="sub">Burn date/time and an optional camera name into the main video stream.</div>
+
+  <div class="group">
+    <h2>General</h2>
+    <div class="chk"><input type="checkbox" id="enable"><label for="enable">Enable OSD overlay</label></div>
+    <div class="note">Name, clock and format update live. Position and text size apply after the next camera restart.</div>
+  </div>
+
+  <div class="group">
+    <h2>Date &amp; time</h2>
+    <div class="chk"><input type="checkbox" id="time_enable"><label for="time_enable">Show date/time</label></div>
+    <div class="row-input"><label for="format">strftime format</label>
+      <input type="text" id="format" placeholder="%Y-%m-%d %H:%M:%S"></div>
+  </div>
+
+  <div class="group">
+    <h2>Camera name</h2>
+    <div class="chk"><input type="checkbox" id="name_enable"><label for="name_enable">Show camera name</label></div>
+    <div class="row-input"><label for="name">Name text</label>
+      <input type="text" id="name" placeholder="Eingang" maxlength="31"></div>
+    <div class="row-input"><label for="name_top">Position</label>
+      <select id="name_top"><option value="1">Name above time</option><option value="0">Name below time</option></select></div>
+  </div>
+
+  <div class="group">
+    <h2>Appearance</h2>
+    <div class="row-input"><label for="fg">Text colour</label>
+      <select id="fg"><option value="1">White</option><option value="2">Black</option></select></div>
+    <div class="chk"><input type="checkbox" id="outline"><label for="outline">Contrasting outline (readable on any background)</label></div>
+  </div>
+
+  <div class="group">
+    <h2>Time zone</h2>
+    <div class="row-input"><label for="tz">POSIX TZ string</label>
+      <input type="text" id="tz" placeholder="CET-1CEST,M3.5.0,M10.5.0"></div>
+    <div class="note">Default is Central European Time with automatic daylight saving. Updates live.</div>
+  </div>
+
+  <div class="group">
+    <h2>Placement &amp; size</h2>
+    <div class="two">
+      <div class="row-input"><label for="x">X (px)</label><input type="number" id="x" min="0" max="1900"></div>
+      <div class="row-input"><label for="y">Y (px)</label><input type="number" id="y" min="0" max="1060"></div>
+    </div>
+    <div class="row-input"><label for="size">Text size</label>
+      <select id="size"><option value="16">Small (16 px)</option><option value="32">Medium (32 px)</option><option value="48">Large (48 px)</option></select></div>
+    <div class="note">Position and size apply after a restart.</div>
+  </div>
+
+  <div class="actions">
+    <button class="btn primary" id="save" type="button">Save</button>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<script>
+(function(){
+  var root=document.documentElement, t=localStorage.getItem('theme');
+  if(t==='dark')root.classList.add('theme-dark'); else if(t==='light')root.classList.add('theme-light');
+  document.getElementById('themeToggle').onclick=function(){
+    var d=getComputedStyle(root).getPropertyValue('--bg').trim().indexOf('#0')===0;
+    root.classList.remove('theme-dark','theme-light');
+    root.classList.add(d?'theme-light':'theme-dark');
+    localStorage.setItem('theme', d?'light':'dark');
+  };
+})();
+var $=function(id){return document.getElementById(id);};
+function load(){
+  fetch('/api/osd').then(function(r){return r.json();}).then(function(d){
+    $('enable').checked=!!d.enable; $('time_enable').checked=!!d.time_enable;
+    $('name_enable').checked=!!d.name_enable; $('name').value=d.name||'';
+    $('name_top').value=d.name_top?'1':'0'; $('format').value=d.format||'%Y-%m-%d %H:%M:%S';
+    $('x').value=d.x; $('y').value=d.y; $('size').value=String(d.size||16);
+    $('fg').value=String(d.fg||1); $('outline').checked=(d.outline!==0);
+    $('tz').value=d.tz||'CET-1CEST,M3.5.0,M10.5.0';
+  }).catch(function(){});
+}
+$('save').onclick=function(){
+  var p=new URLSearchParams();
+  p.set('enable',$('enable').checked?'1':'0');
+  p.set('time_enable',$('time_enable').checked?'1':'0');
+  p.set('name_enable',$('name_enable').checked?'1':'0');
+  p.set('name',$('name').value); p.set('name_top',$('name_top').value);
+  p.set('format',$('format').value||'%Y-%m-%d %H:%M:%S');
+  p.set('x',$('x').value); p.set('y',$('y').value); p.set('size',$('size').value);
+  p.set('fg',$('fg').value); p.set('outline',$('outline').checked?'1':'0');
+  p.set('tz',$('tz').value||'CET-1CEST,M3.5.0,M10.5.0');
+  fetch('/api/osd',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+   .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved. (Position and size need a restart.)'; })
+   .catch(function(){ var m=$('msg'); m.className='err'; m.textContent='Save failed.'; });
+};
+load();
+</script>
+</body>
+</html>

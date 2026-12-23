@@ -1,0 +1,168 @@
+#!/bin/sh
+# ============================================================================
+# S05autoupdate — safe SD-card firmware updater (mtdflash + read-back verify)
+#
+# Runs at boot, BEFORE ipcd, so the hardware watchdog is not yet armed and we
+# must NOT pass "wdt" to mtdflash. Two update files are recognised on the card:
+#
+#   root.sqsh4           -> ROOTFS-only update (ipcd/WebUI): writes mtd5 only.
+#   app.sqsh4            -> APP-only update: /usr is cleanly
+#                           unmounted and only mtd7 is written + verified.
+#   autoupdate-full.bin  -> full install: KERNEL+ROOTFS+APP, each written and
+#                           verified from a RAM chroot (for the live rootfs).
+#
+# Every write is read back and byte-compared; the camera only reboots into the
+# new firmware when the verify passed. A rejected image is renamed .bad, a
+# flashed one .done. Progress is shown by blinking the status LED(s).
+# Recovery if a write ever fails: U-Boot SD method (see docs).
+# ============================================================================
+[ "$1" = "start" ] || exit 0
+BB=/bin/busybox
+SD=/tmp/sd
+
+i=0; while [ ! -b /dev/mmcblk0 ] && [ $i -lt 10 ]; do $BB sleep 0.5; i=$((i+1)); done
+DEV=/dev/mmcblk0p1; [ -b $DEV ] || DEV=/dev/mmcblk0
+[ -b $DEV ] || exit 0
+$BB mkdir -p $SD
+$BB mountpoint -q $SD || $BB mount -t vfat $DEV $SD 2>/dev/null || exit 0
+
+LOG=$SD/autoupdate.log
+log() { echo "autoupdate: $*" | $BB tee -a "$LOG"; }
+
+APP=$SD/app.sqsh4
+FULL=$SD/autoupdate-full.bin
+
+magic4() { $BB dd if="$1" bs=1 skip=$(($2)) count=4 2>/dev/null | $BB hexdump -v -e '4/1 "%02x"'; }
+
+# ---------------------------------------------------------------------------
+# APP-only update (preferred): clean, no chroot, no live-rootfs risk
+# ---------------------------------------------------------------------------
+if [ -f "$APP" ]; then
+  log "=== APP update $($BB date) ==="
+  if [ -f "$APP.md5" ]; then
+    (cd "$SD" && $BB md5sum -c app.sqsh4.md5 >/dev/null 2>&1) || {
+      log "app md5 mismatch, rejecting"; $BB mv "$APP" "$APP.bad"; $BB sync; exit 0; }
+  fi
+  [ "$(magic4 "$APP" 0)" = 68737173 ] || {
+    log "app: not a squashfs, rejecting"; $BB mv "$APP" "$APP.bad"; $BB sync; exit 0; }
+  SZ=$($BB wc -c < "$APP")
+  [ "$SZ" -le 4145152 ] || {
+    log "app too big ($SZ > 4145152), rejecting"; $BB mv "$APP" "$APP.bad"; $BB sync; exit 0; }
+
+  log "flashing $SZ bytes to mtd7 (APP) with verify — do not power off"
+  $BB killall ipcd crond dropbear wpa_supplicant udhcpc hostapd 2>/dev/null
+  $BB sleep 1
+  $BB umount /usr 2>/dev/null || $BB umount -l /usr
+  if /sbin/mtdflash "$APP" /dev/mtd7 >>"$LOG" 2>&1; then
+    log "APP VERIFY OK — rebooting into new firmware"
+    $BB mv "$APP" "$APP.done"; $BB sync; $BB sleep 1; $BB reboot -f
+  else
+    log "APP FLASH FAILED (not verified) — recover via U-Boot SD method"
+    $BB sync
+  fi
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# ROOTFS-only update: root.sqsh4 -> mtd5 (ipcd/WebUI live here in GC3-FullFW).
+# Flashed from a RAM chroot so nothing reads the live rootfs while mtd5 is
+# rewritten. KERNEL, APP (stock vendor) and CONFIG are left untouched.
+# ---------------------------------------------------------------------------
+ROOT=$SD/root.sqsh4
+if [ -f "$ROOT" ]; then
+  log "=== ROOTFS update $($BB date) ==="
+  if [ -f "$ROOT.md5" ]; then
+    (cd "$SD" && $BB md5sum -c root.sqsh4.md5 >/dev/null 2>&1) || {
+      log "rootfs md5 mismatch, rejecting"; $BB mv "$ROOT" "$ROOT.bad"; $BB sync; exit 0; }
+  fi
+  [ "$(magic4 "$ROOT" 0)" = 68737173 ] || {
+    log "rootfs: not a squashfs, rejecting"; $BB mv "$ROOT" "$ROOT.bad"; $BB sync; exit 0; }
+  SZ=$($BB wc -c < "$ROOT")
+  [ "$SZ" -le 1671168 ] || {
+    log "rootfs too big ($SZ > 1671168), rejecting"; $BB mv "$ROOT" "$ROOT.bad"; $BB sync; exit 0; }
+
+  # keep a copy of the current ROOTFS on the card before overwriting
+  $BB dd if=/dev/mtd5 of="$SD/rootfs-backup.bin" bs=4096 status=none 2>/dev/null; $BB sync
+
+  log "preparing RAM environment"
+  R=/tmp/updr
+  $BB mkdir -p $R/bin $R/sbin $R/lib $R/dev $R/proc $R/sd $R/src
+  $BB cp -a /lib/*.so* $R/lib/ 2>/dev/null
+  $BB cp /bin/busybox $R/bin/
+  $BB cp /sbin/mtdflash $R/sbin/
+  $BB cp "$ROOT" $R/src/root.sqsh
+  $BB mount -o bind /dev $R/dev
+  $BB mount -t proc proc $R/proc
+  $BB mount -o bind "$SD" $R/sd
+
+  log "flashing $SZ bytes to mtd5 (ROOTFS) from RAM (verify) — do not power off"
+  $BB killall ipcd crond dropbear wpa_supplicant udhcpc hostapd 2>/dev/null
+  $BB sleep 1
+  $BB umount /usr 2>/dev/null || $BB umount -l /usr
+
+  $BB chroot $R /bin/busybox sh -c '
+    S=/sbin/mtdflash; L=/sd/autoupdate.log
+    if $S /src/root.sqsh /dev/mtd5 >>$L 2>&1; then
+      echo "autoupdate: ROOTFS VERIFY OK — rebooting into new firmware" >>$L
+      mv /sd/root.sqsh4 /sd/root.sqsh4.done 2>/dev/null
+      sync; sleep 1; reboot -f
+    else
+      echo "autoupdate: ROOTFS FLASH FAILED — recover via U-Boot, or restore rootfs-backup.bin" >>$L
+      sync
+    fi
+  '
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# full image: KERNEL + ROOTFS + APP (flashed from a RAM chroot, verified)
+# ---------------------------------------------------------------------------
+if [ -f "$FULL" ]; then
+  log "=== full update $($BB date) ==="
+  [ "$($BB wc -c < "$FULL")" -eq 8388608 ] || {
+    log "full: bad size, rejecting"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
+  [ "$(magic4 "$FULL" 0x4e000)" = 27051956 ] || { log "full: no uImage"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
+  [ "$(magic4 "$FULL" 0x210000)" = 68737173 ] || { log "full: no rootfs"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
+  [ "$(magic4 "$FULL" 0x40c000)" = 68737173 ] || { log "full: no app"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
+  if [ -f "$FULL.md5" ]; then
+    (cd "$SD" && $BB md5sum -c autoupdate-full.bin.md5 >/dev/null 2>&1) || {
+      log "full md5 mismatch, rejecting"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
+  fi
+
+  log "preparing RAM environment"
+  R=/tmp/upd
+  $BB mkdir -p $R/bin $R/sbin $R/lib $R/dev $R/proc $R/sd $R/src
+  $BB cp -a /lib/*.so* $R/lib/ 2>/dev/null
+  $BB cp /bin/busybox $R/bin/
+  $BB cp /sbin/mtdflash $R/sbin/
+  $BB dd if="$FULL" of=$R/src/uImage      bs=4096 skip=78   count=450  status=none 2>/dev/null
+  $BB dd if="$FULL" of=$R/src/rootfs.sqsh bs=4096 skip=528  count=408  status=none 2>/dev/null
+  $BB dd if="$FULL" of=$R/src/app.sqsh    bs=4096 skip=1036 count=1012 status=none 2>/dev/null
+  $BB mount -o bind /dev $R/dev
+  $BB mount -t proc proc $R/proc
+  $BB mount -o bind "$SD" $R/sd
+
+  log "flashing KERNEL+ROOTFS+APP from RAM (verify each) — do not power off"
+  $BB killall ipcd crond dropbear wpa_supplicant udhcpc hostapd 2>/dev/null
+  $BB sleep 1
+  $BB umount /usr 2>/dev/null || $BB umount -l /usr
+
+  # Everything from here runs inside the RAM chroot so nothing reads the real
+  # rootfs while mtd5 is being rewritten. The chroot reboots on success.
+  $BB chroot $R /bin/busybox sh -c '
+    S=/sbin/mtdflash; L=/sd/autoupdate.log
+    if $S /src/uImage /dev/mtd4 >>$L 2>&1 && \
+       $S /src/rootfs.sqsh /dev/mtd5 >>$L 2>&1 && \
+       $S /src/app.sqsh /dev/mtd7 >>$L 2>&1; then
+      echo "autoupdate: full VERIFY OK — rebooting into new firmware" >>$L
+      mv /sd/autoupdate-full.bin /sd/autoupdate-full.done 2>/dev/null
+      sync; sleep 1; reboot -f
+    else
+      echo "autoupdate: full FLASH FAILED (not verified) — recover via U-Boot" >>$L
+      sync
+    fi
+  '
+  exit 0
+fi
+
+exit 0

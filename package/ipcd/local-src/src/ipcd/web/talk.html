@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk – GC3-FullFW</title>
+<style>
+  :root { --fg:#1a1a1a; --bg:#fafafa; --card:#fff; --line:#e5e7eb;
+    --muted:#6b7280; --accent:#2563eb; --ok:#059669; --err:#dc2626;
+    --warn:#d97706; --input-bg:#fff; --input-fg:#111; }
+  @media (prefers-color-scheme: dark) { :root:not(.theme-light) {
+    --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; } }
+  html.theme-dark { --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--fg); }
+  .wrap { max-width:680px; margin:0 auto; padding:18px; }
+  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line); align-items:center; flex-wrap:wrap; }
+  nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
+    text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+  nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  .theme-toggle { background:transparent; border:1px solid var(--line); color:var(--muted);
+    padding:6px 10px; border-radius:6px; font-size:.78rem; cursor:pointer; margin-left:8px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
+  .group { background:var(--card); border:1px solid var(--line); border-radius:10px;
+    padding:14px 16px; margin-bottom:12px; }
+  .ptt { width:100%; padding:28px; border:none; border-radius:14px; font-size:1.2rem;
+    font-weight:700; cursor:pointer; color:#fff; background:var(--accent);
+    user-select:none; -webkit-user-select:none; touch-action:none; transition:background .1s; }
+  .ptt.live { background:var(--err); }
+  .ptt:disabled { background:var(--muted); cursor:not-allowed; }
+  .hint { font-size:.82rem; color:var(--muted); margin-top:10px; }
+  .meter { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:14px; }
+  .meter > div { height:100%; width:0%; background:var(--ok); transition:width .05s; }
+  #msg { margin-top:12px; font-size:.88rem; min-height:1.2em; }
+  #msg.ok { color:var(--ok); } #msg.err { color:var(--err); } #msg.warn { color:var(--warn); }
+  code { background:var(--input-bg); padding:1px 5px; border-radius:4px; font-size:.82rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a href="/">Wifi</a>
+    <a href="/stats">Stats</a>
+    <a href="/config">Settings</a>
+    <a href="/image">Image</a>
+    <a href="/mask">Privacy</a>
+    <a href="/motion">Motion</a>
+    <a href="/osd">OSD</a>
+    <a href="/talk" class="active">Talk</a>
+    <a href="/auth">Auth</a>
+    <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
+  </nav>
+
+  <h1>Two-way audio</h1>
+  <div class="sub">Click to start, click again to stop — your voice plays on the camera's speaker (G.711).</div>
+
+  <div class="group">
+    <button class="ptt" id="ptt" type="button">🎙️ Click to talk</button>
+    <div class="meter"><div id="lvl"></div></div>
+    <div id="msg"></div>
+    <div class="hint" id="securehint" style="display:none">
+      Your browser blocks microphone access on plain <code>http://</code>. One-time fix in Chrome:
+      open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>, add
+      <code id="origin"></code>, set it to <b>Enabled</b> and relaunch. (A secure context is a
+      browser requirement for the microphone, not a camera limitation.)
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.documentElement, t=localStorage.getItem('theme');
+  if(t==='dark')root.classList.add('theme-dark'); else if(t==='light')root.classList.add('theme-light');
+  document.getElementById('themeToggle').onclick=function(){
+    var d=getComputedStyle(root).getPropertyValue('--bg').trim().indexOf('#0')===0;
+    root.classList.remove('theme-dark','theme-light');
+    root.classList.add(d?'theme-light':'theme-dark');
+    localStorage.setItem('theme', d?'light':'dark');
+  };
+})();
+var $=function(id){return document.getElementById(id);};
+$('origin').textContent = location.origin;
+
+// G.711 µ-law encode (ITU-T), from a clamped 16-bit sample.
+function mulaw(s){
+  var BIAS=0x84, CLIP=32635, sign=0;
+  if(s<0){ s=-s; sign=0x80; }
+  if(s>CLIP) s=CLIP;
+  s+=BIAS;
+  var exp=7, mask=0x4000;
+  while(exp>0 && !(s&mask)){ exp--; mask>>=1; }
+  var mant=(s>>(exp+3))&0x0f;
+  return (~(sign|(exp<<4)|mant))&0xff;
+}
+
+var audioCtx=null, stream=null, node=null, src=null;
+var frac=0, ratio=1, pending=[], talking=false, flushTimer=null;
+
+function setMsg(c,txt){ var m=$('msg'); m.className=c; m.textContent=txt; }
+
+async function startTalk(){
+  if(talking) return;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setMsg('err','Microphone API unavailable.'); $('securehint').style.display='block'; return;
+  }
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+  }catch(e){
+    setMsg('err','Microphone blocked: '+e.name);
+    if(location.protocol==='http:') $('securehint').style.display='block';
+    return;
+  }
+  audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  ratio = audioCtx.sampleRate/8000;
+  src = audioCtx.createMediaStreamSource(stream);
+  node = audioCtx.createScriptProcessor(4096,1,1);
+  frac=0; pending=[];
+  node.onaudioprocess=function(ev){
+    if(!talking) return;
+    var inp=ev.inputBuffer.getChannelData(0);
+    var peak=0;
+    for(; frac<inp.length; frac+=ratio){
+      var f=inp[frac|0]; var a=f<0?-f:f; if(a>peak)peak=a;
+      var s=Math.max(-1,Math.min(1,f))*32767;
+      pending.push(mulaw(s|0));
+    }
+    frac-=inp.length;
+    $('lvl').style.width=Math.min(100,Math.round(peak*140))+'%';
+  };
+  src.connect(node); node.connect(audioCtx.destination);
+  talking=true;
+  $('ptt').classList.add('live'); $('ptt').textContent='🔴 Talking… click to stop';
+  setMsg('ok','Talking.');
+  flushTimer=setInterval(flush,250);
+}
+
+function flush(){
+  if(pending.length===0) return;
+  var buf=new Uint8Array(pending); pending=[];
+  fetch('/talkback?codec=g711u',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf})
+    .catch(function(){ setMsg('err','Send failed.'); });
+}
+
+function stopTalk(){
+  if(!talking) return;
+  talking=false;
+  if(flushTimer){ clearInterval(flushTimer); flushTimer=null; }
+  flush();
+  try{ src&&src.disconnect(); node&&node.disconnect(); }catch(e){}
+  if(stream){ stream.getTracks().forEach(function(t){t.stop();}); stream=null; }
+  if(audioCtx){ audioCtx.close(); audioCtx=null; }
+  $('ptt').classList.remove('live'); $('ptt').textContent='🎙️ Click to talk';
+  $('lvl').style.width='0%';
+  setMsg('', '');
+}
+
+var b=$('ptt');
+b.textContent='🎙️ Click to talk';
+b.addEventListener('click',function(){ if(talking) stopTalk(); else startTalk(); });
+if(location.protocol==='http:' && location.hostname!=='localhost')
+  setMsg('warn','On http:// the mic may be blocked — see the note below if the button does nothing.');
+</script>
+</body>
+</html>
