@@ -51,9 +51,11 @@ INSTALL
 ---------------------------------------------------------------------------
   1. Power the camera OFF, insert the prepared card.
   2. Power ON. The stock firmware detects /wifitest and runs the installer.
-     LED guide (this camera has a red and a white LED): red flashes slowly =
-     working; red flashes fast = writing the flash, DO NOT unplug; white
-     pulses = success; it then reboots on its own (~1-2 min).
+     LED: the stock firmware only blinks RED, so any WHITE means our installer
+     is running. White slow blink = preparing; red/white fast alternating =
+     writing the flash (DO NOT unplug); white steady = success; white fast
+     strobe = stopped (see RESULT.txt). Plain red blinking with no white = still
+     the stock firmware, installer has not started.
   3. After it reboots it is running GC3-FullFW. Remove the card. The camera joins
      the Wi-Fi from settings.txt; find "gc3" in your router, then:
        - Web:   http://CAMERA-ADDRESS/
@@ -62,8 +64,8 @@ INSTALL
        - SSH:   ssh root@CAMERA-ADDRESS
      All of these (except SSH) use RTSP_USER / RTSP_PASSWORD.
 
-  If anything goes wrong the installer does NOT flash/reboot; red and white
-  blink together and RESULT.txt on the card explains why. The camera is then
+  If anything goes wrong the installer does NOT flash/reboot; the white LED strobes fast
+  and RESULT.txt on the card explains why. The camera is then
   untouched and still on stock. Logs: /wifitest/install.log. A backup of the
   KERNEL, ROOTFS and APP partitions is saved to /wifitest/backup-<id>/.
 

@@ -30,11 +30,14 @@ PATH=$W/bin; export PATH
 log(){ echo "[$(cut -d' ' -f1 /proc/uptime 2>/dev/null)] $*" >> "$LOG"; sync; }
 leds(){ echo "$1" >/sys/class/leds/red_led/brightness 2>/dev/null; echo "$2" >/sys/class/leds/blue_led/brightness 2>/dev/null; }
 set_led(){ echo "$1" > $W/led 2>/dev/null; }
+# This camera has a RED and a WHITE LED (node blue_led drives white). The stock
+# firmware only ever blinks RED when not connected, so WHITE is our signal: any
+# white activity means THIS installer is running, never the stock firmware.
 led_loop(){ while :; do case "$(cat $W/led 2>/dev/null)" in
-    flash) leds 1 0; sleep 0.2; leds 0 0; sleep 0.2 ;;
-    error) leds 1 0; sleep 0.5; leds 0 1; sleep 0.5 ;;
-    done)  leds 0 1; sleep 4; leds 0 0; sleep 1 ;;
-    *)     leds 1 0; sleep 3; leds 0 0; sleep 1 ;;
+    flash) leds 1 0; sleep 0.15; leds 0 1; sleep 0.15 ;;   # red<->white fast = WRITING, do NOT power off
+    done)  leds 0 1; sleep 4 ;;                             # white steady = success
+    error) leds 0 1; sleep 0.15; leds 0 0; sleep 0.15 ;;    # white fast strobe = failed (see RESULT.txt)
+    *)     leds 0 1; sleep 1.2; leds 0 0; sleep 0.6 ;;      # white slow = installer preparing
   esac; done; }
 fail(){ log "FAIL: $*"; set_led error
   { echo "GC3-FullFW install did NOT complete. The camera was not changed, or can be"

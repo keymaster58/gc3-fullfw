@@ -59,11 +59,23 @@ Full walk-through, LED codes and recovery: **[docs/INSTALL.md](docs/INSTALL.md)*
 
 ## Update (a camera already running GC3-FullFW)
 
-Download `root.sqsh4` (+ `root.sqsh4.md5`) from the release, copy both to the
-**root** of a FAT32 SD card, insert it and power-cycle. The camera flashes only
-its ROOTFS, verifies it, keeps your settings, and reboots.
+Download **`update.gc3fw`** from the release and either copy it to the **root**
+of a FAT32 SD card and power-cycle, **or** upload it on the web UI
+(**Config → System → Firmware update**). The package carries the image, its
+sha256 and the target partition; the camera verifies the sha256, flashes only
+its ROOTFS with read-back verify, keeps your settings, and reboots. The running
+version is shown on the web UI **Stats** page.
 
 Full details: **[docs/UPDATE.md](docs/UPDATE.md)**.
+
+## Home Assistant
+
+Over MQTT the camera appears as a full Home Assistant **device** via
+auto-discovery — motion sensor, arm/voice/OSD switches, a motion-threshold
+number, day/night and language selects, Wi-Fi/uptime/firmware sensors and a
+reboot button, with proper online/offline availability. Video and motion events
+also work through Home Assistant's ONVIF integration. See
+**[docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md)**.
 
 ---
 

@@ -75,6 +75,7 @@
   <div class="grid">
     <div class="card">
       <h3>System</h3>
+      <div class="kv"><span>Firmware</span><span id="fw">—</span></div>
       <div class="kv"><span>State</span><span id="state">—</span></div>
       <div class="kv"><span>SSID</span><span id="ssid">—</span></div>
       <div class="kv"><span>IP</span><span id="ip">—</span></div>
@@ -217,6 +218,7 @@ async function refresh() {
   try {
     const r = await fetch('/api/stats'); const j = await r.json();
     consec_fail = 0; $('err').textContent = '';
+    $('fw').textContent     = j.version || '—';
     $('state').textContent  = j.state || '—';
     $('ssid').textContent   = j.ssid  || '—';
     $('ip').textContent     = j.ip    || '—';

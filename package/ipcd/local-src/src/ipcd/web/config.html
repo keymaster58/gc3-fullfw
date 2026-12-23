@@ -285,8 +285,9 @@
     </div>
     <div class="field">
       <label><span class="name">Firmware update<span class="tier tier-3">reboot</span></span>
-        <span class="desc">Upload an APP image (app.sqsh4). It is staged on the SD card and flashed on the next boot with read-back verify — SD card required. Do not power off during the update.</span></label>
-      <span><input type="file" id="fileFw" accept=".sqsh4,.sqsh,.bin">
+        <span class="desc">Upload a GC3-FullFW update package (update.gc3fw). It carries the image, its sha256 and the target partition. It is verified (sha256) on upload and again before flashing on the next boot with read-back verify — SD card required. Do not power off during the update.</span></label>
+      <span>
+        <input type="file" id="fileFw" accept=".gc3fw,.tar">
         <button class="btn secondary" id="btnFw" type="button">Update &amp; reboot</button></span>
     </div>
   </div>
@@ -423,15 +424,15 @@ $('btnRestore').addEventListener('click', async () => {
 
 $('btnFw').addEventListener('click', async () => {
   var f = $('fileFw').files[0];
-  if (!f) { sysMsg('Choose a firmware image (app.sqsh4) first.','err'); return; }
-  if (!confirm('Upload '+f.name+' ('+Math.round(f.size/1024)+' KB), stage it on the SD card and reboot to flash?\\n\\nDo not power off during the update.')) return;
+  if (!f) { sysMsg('Choose an update package (update.gc3fw) first.','err'); return; }
+  if (!confirm('Upload '+f.name+' ('+Math.round(f.size/1024)+' KB), verify it and reboot to flash?\\n\\nDo not power off during the update.')) return;
   $('btnFw').disabled = true;
-  sysMsg('Uploading firmware ('+Math.round(f.size/1024)+' KB)… do not close this page.','warn');
+  sysMsg('Uploading package ('+Math.round(f.size/1024)+' KB)… do not close this page.','warn');
   try {
     var body = await f.arrayBuffer();
     var r = await fetch('/api/fwupdate',{method:'POST',body:body});
     var txt = await r.text();
-    if (r.ok) sysMsg('Firmware staged — rebooting to flash. The camera will be back in ~1 min. '+txt,'warn');
+    if (r.ok) sysMsg('Package verified &amp; staged — rebooting to flash. The camera will be back in ~1 min. '+txt,'warn');
     else sysMsg('Update rejected: '+txt,'err');
   } catch(e){ sysMsg('Upload failed: '+e.message,'err'); }
   $('btnFw').disabled = false;

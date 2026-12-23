@@ -37,11 +37,14 @@ flash during the install and are never redistributed.
 
 1. Power the camera **off**, insert the card.
 2. Power **on**. The stock firmware runs the installer automatically.
-3. Watch the LED (this camera has a **red** and a **white** LED):
-   - **red, slow** — working (checks, backup, config); camera not yet changed.
-   - **red, fast** — writing the flash; **do not cut power**.
-   - **white, pulsing** — success; the camera reboots into GC3-FullFW (~1–2 min).
-   - **red + white together** — stopped, nothing changed; see `RESULT.txt`.
+3. Watch the LED. The stock firmware only ever blinks **red**, so any **white**
+   means our installer is in control — you can always tell the two apart:
+   - **white, slow blink** — installer working (checks, backup, config); camera not yet changed.
+   - **red/white, fast alternating** — writing the flash; **do not cut power**.
+   - **white, steady** — success; the camera reboots into GC3-FullFW (~1–2 min).
+   - **white, fast strobe** — stopped, nothing changed; see `RESULT.txt`.
+   - **plain red blinking, no white** — still the stock firmware (e.g. not
+     connected); the installer has not taken over.
 4. After it reboots, remove the card. Find the camera on your network (it joins
    the Wi-Fi from `settings.txt`; look for `gc3` in your router) and open it:
    - Web: `http://CAMERA-ADDRESS/`

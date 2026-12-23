@@ -357,16 +357,25 @@ static void reboot_later(void)
  * /tmp/sd/app.sqsh4, verify it, then reboot. The boot-time updater
  * (S05autoupdate) flashes it with read-back verify BEFORE the watchdog is
  * armed — the safe path, no live mtd7 flash, no watchdog contention. */
-static void handle_fwupdate(int fd, const uint8_t *prebuf, size_t prebuf_len,
+static void handle_fwupdate(int fd, const char *path,
+                            const uint8_t *prebuf, size_t prebuf_len,
                             long content_len)
 {
+    /* Upload a GC3-FullFW update package (update.gc3fw): a tar with the image,
+     * a manifest (target=rootfs|app|full) and SHA256SUMS. We stage it on the SD
+     * card, verify its sha256 right here (reject a bad upload before any reboot),
+     * then reboot — S05autoupdate re-verifies, unpacks and flashes the target. */
+    (void)path;
+    const char *stage  = "/tmp/sd/update.gc3fw";
+    const char *tmp    = "/tmp/sd/update.gc3fw.part";
+    const long  max_sz = 9L * 1024 * 1024;   /* full package ~8 MB + overhead */
+
     if (access("/tmp/sd", W_OK) != 0) {
         send_text(fd, 503, "No SD",
             "No writable SD card. A firmware update is staged on the SD card and "
             "flashed on the next boot, so an SD card must be inserted.\n");
         return;
     }
-    const char *tmp = "/tmp/sd/app.sqsh4.part";
     int of = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (of < 0) { send_text(fd, 500, "ERR", "cannot write to SD\n"); return; }
 
@@ -395,13 +404,10 @@ static void handle_fwupdate(int fd, const uint8_t *prebuf, size_t prebuf_len,
     #undef FW_TAKE
     close(of);
 
-    /* Validate: squashfs 4.0 magic 'hsqs' + plausible size for mtd7 (APP). */
-    int ok_magic = (headn >= 4 && head[0]==0x68 && head[1]==0x73 &&
-                    head[2]==0x71 && head[3]==0x73);
-    if (!ok_magic || total < 4096 || total > 4145152) {
+    (void)head; (void)headn;
+    if (total < 4096 || total > max_sz) {
         unlink(tmp);
-        send_text(fd, 400, "Bad image",
-            "Rejected: not a valid APP squashfs image (or wrong size).\n");
+        send_text(fd, 400, "Bad package", "Rejected: wrong size for an update package.\n");
         return;
     }
     if (content_len > 0 && total != content_len) {
@@ -409,17 +415,29 @@ static void handle_fwupdate(int fd, const uint8_t *prebuf, size_t prebuf_len,
         send_text(fd, 400, "Incomplete", "Upload was truncated.\n");
         return;
     }
-    unlink("/tmp/sd/app.sqsh4.md5");          /* no stale md5 gate */
-    if (rename(tmp, "/tmp/sd/app.sqsh4") != 0) {
+    /* End-to-end integrity: unpack to RAM and check SHA256SUMS before we commit
+     * to a reboot. The boot-time updater verifies again; this just spares the
+     * user a pointless reboot cycle on a corrupt upload. */
+    if (system("rm -rf /tmp/fwchk && mkdir -p /tmp/fwchk && cd /tmp/fwchk && "
+               "/bin/busybox tar xf /tmp/sd/update.gc3fw.part && "
+               "/bin/busybox sha256sum -c SHA256SUMS >/dev/null 2>&1") != 0) {
+        system("rm -rf /tmp/fwchk");
         unlink(tmp);
-        send_text(fd, 500, "ERR", "could not stage image\n");
+        send_text(fd, 400, "Bad package",
+            "Rejected: package failed sha256 verification (corrupt or incomplete).\n");
+        return;
+    }
+    system("rm -rf /tmp/fwchk");
+    if (rename(tmp, stage) != 0) {
+        unlink(tmp);
+        send_text(fd, 500, "ERR", "could not stage package\n");
         return;
     }
     sync();
-    fprintf(stderr, "[fw] staged %ld bytes to /tmp/sd/app.sqsh4 — rebooting to flash\n", total);
+    fprintf(stderr, "[fw] staged %ld-byte package to %s — rebooting to flash\n", total, stage);
     send_text(fd, 200, "OK",
-        "Firmware staged. The camera will reboot and flash it (verify on write). "
-        "Do not power off until it is back.\n");
+        "Package verified (sha256) and staged. The camera will reboot and flash it "
+        "(read-back verify). Do not power off until it is back.\n");
     reboot_later();
 }
 
@@ -610,7 +628,7 @@ static void handle_conn(int fd)
     }
     if (is_fwupdate) {
         size_t prebuf_len = total - header_len;
-        handle_fwupdate(fd, (const uint8_t *)(buf + header_len),
+        handle_fwupdate(fd, path, (const uint8_t *)(buf + header_len),
                         prebuf_len, content_len);
         goto done;
     }

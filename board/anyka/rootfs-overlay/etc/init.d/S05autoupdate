@@ -29,10 +29,63 @@ $BB mountpoint -q $SD || $BB mount -t vfat $DEV $SD 2>/dev/null || exit 0
 LOG=$SD/autoupdate.log
 log() { echo "autoupdate: $*" | $BB tee -a "$LOG"; }
 
+# ---- status LED feedback (red_led + blue_led; blue_led is physically WHITE) --
+# White = GC3-FullFW is writing, so flashing is never mistaken for stock's red
+# blink. Patterns match the installer: fast red<->white = writing, steady white
+# = done, white strobe = failed, slow white = preparing. The APP-only path runs
+# this loop in the main process (ROOTFS stays intact); the chroot paths run an
+# identical loop from RAM with /sys bound (see below).
+ST=/tmp/als
+led()   { echo "$1" > /sys/class/leds/red_led/brightness 2>/dev/null; echo "$2" > /sys/class/leds/blue_led/brightness 2>/dev/null; }
+ledd()  { while :; do case "$($BB cat $ST 2>/dev/null)" in
+            flash) led 1 0; $BB sleep 0.15; led 0 1; $BB sleep 0.15 ;;
+            ok)    led 0 1; $BB sleep 1 ;;
+            err)   led 0 1; $BB sleep 0.15; led 0 0; $BB sleep 0.15 ;;
+            *)     led 0 1; $BB sleep 1.2; led 0 0; $BB sleep 0.6 ;;
+          esac; done; }
+led_start() { echo prep > $ST; ledd & LEDPID=$!; }
+led_set()   { echo "$1" > $ST; }
+led_stop()  { [ -n "$LEDPID" ] && $BB kill $LEDPID 2>/dev/null; LEDPID=; }
+
 APP=$SD/app.sqsh4
 FULL=$SD/autoupdate-full.bin
 
 magic4() { $BB dd if="$1" bs=1 skip=$(($2)) count=4 2>/dev/null | $BB hexdump -v -e '4/1 "%02x"'; }
+
+# ---------------------------------------------------------------------------
+# Update package (preferred, one file for SD and WebUI): a tar holding the
+# image, a manifest (target=rootfs|app|full, version=...), and SHA256SUMS.
+# We verify the sha256 here — this is the end-to-end integrity check that a
+# bare image upload lacked — then unpack the image under the name the matching
+# block below expects and fall through, so the proven flash path does the work.
+# ---------------------------------------------------------------------------
+PKG=$SD/update.gc3fw
+if [ -f "$PKG" ]; then
+  log "=== package update $($BB date) ==="
+  P=$SD/.pkg
+  $BB rm -rf "$P"; $BB mkdir -p "$P"
+  pkg_reject() { log "package: $1, rejecting"; $BB mv "$PKG" "$PKG.bad"; $BB rm -rf "$P"; $BB sync; $BB umount $SD; exit 0; }
+  ( cd "$P" && $BB tar xf "$PKG" ) 2>>"$LOG" || pkg_reject "cannot unpack tar"
+  [ -f "$P/SHA256SUMS" ] || pkg_reject "no SHA256SUMS"
+  [ -f "$P/manifest" ]   || pkg_reject "no manifest"
+  ( cd "$P" && $BB sha256sum -c SHA256SUMS >/dev/null 2>&1 ) || pkg_reject "sha256 mismatch"
+  tgt=$($BB sed -n 's/^target=//p' "$P/manifest" | $BB head -1 | $BB tr -d '\r\n ')
+  ver=$($BB sed -n 's/^version=//p' "$P/manifest" | $BB head -1 | $BB tr -d '\r\n')
+  log "package verified (sha256 OK): target=$tgt version=$ver"
+  case "$tgt" in
+    rootfs) [ -f "$P/root.sqsh4" ]          || pkg_reject "manifest says rootfs but no root.sqsh4"
+            $BB mv "$P/root.sqsh4" "$SD/root.sqsh4" ;;
+    app)    [ -f "$P/app.sqsh4" ]           || pkg_reject "manifest says app but no app.sqsh4"
+            $BB mv "$P/app.sqsh4" "$SD/app.sqsh4" ;;
+    full)   [ -f "$P/autoupdate-full.bin" ] || pkg_reject "manifest says full but no autoupdate-full.bin"
+            $BB mv "$P/autoupdate-full.bin" "$SD/autoupdate-full.bin" ;;
+    *)      pkg_reject "unknown target '$tgt'" ;;
+  esac
+  $BB rm -rf "$P"
+  $BB mv "$PKG" "$PKG.done"
+  $BB sync
+  # fall through to the matching block below (flash + read-back verify + reboot)
+fi
 
 # ---------------------------------------------------------------------------
 # APP-only update (preferred): clean, no chroot, no live-rootfs risk
@@ -50,14 +103,18 @@ if [ -f "$APP" ]; then
     log "app too big ($SZ > 4145152), rejecting"; $BB mv "$APP" "$APP.bad"; $BB sync; exit 0; }
 
   log "flashing $SZ bytes to mtd7 (APP) with verify — do not power off"
+  led_start
   $BB killall ipcd crond dropbear wpa_supplicant udhcpc hostapd 2>/dev/null
   $BB sleep 1
   $BB umount /usr 2>/dev/null || $BB umount -l /usr
+  led_set flash
   if /sbin/mtdflash "$APP" /dev/mtd7 >>"$LOG" 2>&1; then
     log "APP VERIFY OK — rebooting into new firmware"
+    led_set ok; $BB sleep 2; led_stop
     $BB mv "$APP" "$APP.done"; $BB sync; $BB sleep 1; $BB reboot -f
   else
     log "APP FLASH FAILED (not verified) — recover via U-Boot SD method"
+    led_set err; $BB sleep 3; led_stop
     $BB sync
   fi
   exit 0
@@ -85,8 +142,9 @@ if [ -f "$ROOT" ]; then
   $BB dd if=/dev/mtd5 of="$SD/rootfs-backup.bin" bs=4096 status=none 2>/dev/null; $BB sync
 
   log "preparing RAM environment"
+  led 0 1
   R=/tmp/updr
-  $BB mkdir -p $R/bin $R/sbin $R/lib $R/dev $R/proc $R/sd $R/src
+  $BB mkdir -p $R/bin $R/sbin $R/lib $R/dev $R/proc $R/sd $R/src $R/sys
   $BB cp -a /lib/*.so* $R/lib/ 2>/dev/null
   $BB cp /bin/busybox $R/bin/
   $BB cp /sbin/mtdflash $R/sbin/
@@ -94,6 +152,7 @@ if [ -f "$ROOT" ]; then
   $BB mount -o bind /dev $R/dev
   $BB mount -t proc proc $R/proc
   $BB mount -o bind "$SD" $R/sd
+  $BB mount -o bind /sys $R/sys
 
   log "flashing $SZ bytes to mtd5 (ROOTFS) from RAM (verify) — do not power off"
   $BB killall ipcd crond dropbear wpa_supplicant udhcpc hostapd 2>/dev/null
@@ -101,14 +160,24 @@ if [ -f "$ROOT" ]; then
   $BB umount /usr 2>/dev/null || $BB umount -l /usr
 
   $BB chroot $R /bin/busybox sh -c '
-    S=/sbin/mtdflash; L=/sd/autoupdate.log
+    BB=/bin/busybox; S=/sbin/mtdflash; L=/sd/autoupdate.log; ST=/als
+    led()  { echo "$1" > /sys/class/leds/red_led/brightness 2>/dev/null; echo "$2" > /sys/class/leds/blue_led/brightness 2>/dev/null; }
+    ledd() { while :; do case "$($BB cat $ST 2>/dev/null)" in
+               flash) led 1 0; $BB sleep 0.15; led 0 1; $BB sleep 0.15 ;;
+               ok)    led 0 1; $BB sleep 1 ;;
+               err)   led 0 1; $BB sleep 0.15; led 0 0; $BB sleep 0.15 ;;
+               *)     led 0 1; $BB sleep 1.2; led 0 0; $BB sleep 0.6 ;;
+             esac; done; }
+    echo flash > $ST; ledd & LP=$!
     if $S /src/root.sqsh /dev/mtd5 >>$L 2>&1; then
       echo "autoupdate: ROOTFS VERIFY OK — rebooting into new firmware" >>$L
-      mv /sd/root.sqsh4 /sd/root.sqsh4.done 2>/dev/null
-      sync; sleep 1; reboot -f
+      echo ok > $ST; $BB sleep 2
+      $BB mv /sd/root.sqsh4 /sd/root.sqsh4.done 2>/dev/null
+      $BB sync; $BB sleep 1; $BB reboot -f
     else
       echo "autoupdate: ROOTFS FLASH FAILED — recover via U-Boot, or restore rootfs-backup.bin" >>$L
-      sync
+      echo err > $ST; $BB sleep 3; $BB kill $LP 2>/dev/null
+      $BB sync
     fi
   '
   exit 0
@@ -130,8 +199,9 @@ if [ -f "$FULL" ]; then
   fi
 
   log "preparing RAM environment"
+  led 0 1
   R=/tmp/upd
-  $BB mkdir -p $R/bin $R/sbin $R/lib $R/dev $R/proc $R/sd $R/src
+  $BB mkdir -p $R/bin $R/sbin $R/lib $R/dev $R/proc $R/sd $R/src $R/sys
   $BB cp -a /lib/*.so* $R/lib/ 2>/dev/null
   $BB cp /bin/busybox $R/bin/
   $BB cp /sbin/mtdflash $R/sbin/
@@ -141,6 +211,7 @@ if [ -f "$FULL" ]; then
   $BB mount -o bind /dev $R/dev
   $BB mount -t proc proc $R/proc
   $BB mount -o bind "$SD" $R/sd
+  $BB mount -o bind /sys $R/sys
 
   log "flashing KERNEL+ROOTFS+APP from RAM (verify each) — do not power off"
   $BB killall ipcd crond dropbear wpa_supplicant udhcpc hostapd 2>/dev/null
@@ -150,16 +221,26 @@ if [ -f "$FULL" ]; then
   # Everything from here runs inside the RAM chroot so nothing reads the real
   # rootfs while mtd5 is being rewritten. The chroot reboots on success.
   $BB chroot $R /bin/busybox sh -c '
-    S=/sbin/mtdflash; L=/sd/autoupdate.log
+    BB=/bin/busybox; S=/sbin/mtdflash; L=/sd/autoupdate.log; ST=/als
+    led()  { echo "$1" > /sys/class/leds/red_led/brightness 2>/dev/null; echo "$2" > /sys/class/leds/blue_led/brightness 2>/dev/null; }
+    ledd() { while :; do case "$($BB cat $ST 2>/dev/null)" in
+               flash) led 1 0; $BB sleep 0.15; led 0 1; $BB sleep 0.15 ;;
+               ok)    led 0 1; $BB sleep 1 ;;
+               err)   led 0 1; $BB sleep 0.15; led 0 0; $BB sleep 0.15 ;;
+               *)     led 0 1; $BB sleep 1.2; led 0 0; $BB sleep 0.6 ;;
+             esac; done; }
+    echo flash > $ST; ledd & LP=$!
     if $S /src/uImage /dev/mtd4 >>$L 2>&1 && \
        $S /src/rootfs.sqsh /dev/mtd5 >>$L 2>&1 && \
        $S /src/app.sqsh /dev/mtd7 >>$L 2>&1; then
       echo "autoupdate: full VERIFY OK — rebooting into new firmware" >>$L
-      mv /sd/autoupdate-full.bin /sd/autoupdate-full.done 2>/dev/null
-      sync; sleep 1; reboot -f
+      echo ok > $ST; $BB sleep 2
+      $BB mv /sd/autoupdate-full.bin /sd/autoupdate-full.done 2>/dev/null
+      $BB sync; $BB sleep 1; $BB reboot -f
     else
       echo "autoupdate: full FLASH FAILED (not verified) — recover via U-Boot" >>$L
-      sync
+      echo err > $ST; $BB sleep 3; $BB kill $LP 2>/dev/null
+      $BB sync
     fi
   '
   exit 0

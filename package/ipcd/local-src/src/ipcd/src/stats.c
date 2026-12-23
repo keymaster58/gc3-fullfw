@@ -331,6 +331,7 @@ size_t stats_to_json(char *buf, size_t cap)
      * format string with 240 numbers is gross. */
     int n = snprintf(buf, cap,
         "{"
+        "\"version\":\"%s\","
         "\"state\":\"%s\","
         "\"ssid\":\"%s\","
         "\"ip\":\"%s\","
@@ -342,6 +343,7 @@ size_t stats_to_json(char *buf, size_t cap)
         "\"ir_level\":%d,"
         "\"ir_luma\":%u,"
         "\"streams\":[",
+        IPCD_VERSION,
         s.state_name, s.ssid, s.ip, s.configured,
         s.uptime_s, s.rss_kb, s.rtsp_clients,
         s.ir_mode, s.ir_level, s.ir_luma);
