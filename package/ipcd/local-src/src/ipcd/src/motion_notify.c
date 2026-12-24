@@ -225,8 +225,19 @@ static void do_mqtt(int on)
     unsigned char rl[4]; int rln = mqtt_remlen(rl, n);
     hdr[0] = 0x10; memcpy(hdr + 1, rl, rln); hl = 1 + rln;
     if (write_all(fd, hdr, hl) || write_all(fd, vh, n)) { close(fd); return; }
-    /* read CONNACK (best effort) */
-    unsigned char ack[4]; (void)!read(fd, ack, sizeof(ack));
+
+    /* Validate CONNACK: type 0x20, return code 0 = accepted. A rejected
+     * connection (bad credentials, not authorized) must NOT be reported as a
+     * successful publish. The socket has a 4 s recv timeout from tcp_connect,
+     * so this read can't block forever. */
+    unsigned char ack[4];
+    ssize_t ar = read(fd, ack, sizeof(ack));
+    if (ar != 4 || ack[0] != 0x20 || ack[3] != 0) {
+        fprintf(stderr, "[notify] mqtt CONNACK rejected/short (rc=%d)\n",
+                ar == 4 ? ack[3] : -1);
+        close(fd);
+        return;
+    }
 
     /* PUBLISH (QoS0, retained) */
     const char *payload = on ? "ON" : "OFF";
@@ -237,12 +248,18 @@ static void do_mqtt(int on)
     rln = mqtt_remlen(rl, n);
     hdr[0] = 0x30 | 0x01;                      /* PUBLISH | retain */
     memcpy(hdr + 1, rl, rln); hl = 1 + rln;
-    write_all(fd, hdr, hl); write_all(fd, vh, n);
+    if (write_all(fd, hdr, hl) || write_all(fd, vh, n)) {
+        fprintf(stderr, "[notify] mqtt publish write failed\n");
+        close(fd);
+        return;
+    }
 
     /* DISCONNECT */
     unsigned char dc[2] = { 0xE0, 0x00 };
     write_all(fd, dc, 2);
     close(fd);
+    /* QoS 0: the broker sends no PUBACK, so this confirms the bytes left the
+     * socket after an accepted CONNACK, not guaranteed broker-side delivery. */
     fprintf(stderr, "[notify] mqtt published %s -> %s\n", payload, topic);
 }
 

@@ -83,10 +83,23 @@ static ssize_t writeall(int fd, const void *buf, size_t len)
     const char *p = buf;
     while (len) {
         ssize_t n = send(fd, p, len, MSG_NOSIGNAL);
-        if (n < 0) { if (errno == EINTR) continue; return -1; }
+        if (n < 0) { if (errno == EINTR) continue; return -1; }  /* incl. timeout */
+        if (n == 0) return -1;                                   /* never progresses */
         p += n; len -= (size_t)n;
     }
     return 0;
+}
+
+/* Non-blocking check whether the peer has closed, for loops (MJPEG) that may go
+ * long stretches without writing and so can't rely on send() to notice. */
+static int peer_gone(int fd)
+{
+    char c;
+    ssize_t r = recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (r == 0) return 1;                                        /* orderly close */
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;  /* open */
+    if (r < 0) return 1;                                         /* hard error */
+    return 0;                                                    /* unexpected data: still up */
 }
 
 static void send_response(int fd, int code, const char *reason,
@@ -549,6 +562,11 @@ static void handle_conn(int fd)
      * finish arriving over wifi. */
     struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    /* And a send timeout, so a client that stops reading (full socket buffer,
+     * e.g. an abandoned MJPEG stream) can't park a thread on a blocked send()
+     * forever. 10 s is generous for a real slow link but bounds a dead one. */
+    struct timeval stv = { .tv_sec = 10, .tv_usec = 0 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof(stv));
 
     /* Phase 1: read until end-of-headers, regardless of body size. */
     while (total < sizeof(buf) - 1) {
@@ -747,14 +765,26 @@ static void handle_conn(int fd)
             "Cache-Control: no-store\r\n"
             "Connection: close\r\n\r\n", bnd);
         if (writeall(fd, hdr, (size_t)n) < 0) goto done;
+        int no_frame_ms = 0;   /* give up a stream that never produces frames */
         for (;;) {
-            if (!snapshot_is_available()) { usleep(300 * 1000); continue; }
+            /* When no frame is flowing we never call writeall, so a vanished
+             * client would otherwise never be noticed and this thread (= one
+             * connection slot) would spin forever. Probe the socket, and cap
+             * the total no-frame wait. */
+            if (!snapshot_is_available()) {
+                if (peer_gone(fd)) break;
+                if ((no_frame_ms += 300) > 15000) break;
+                usleep(300 * 1000); continue;
+            }
             uint8_t *buf = NULL; size_t len = 0;
             /* Fresh frames (<=120 ms old) so slider changes show up fast,
              * without disturbing the 1 s cache /snapshot.jpg relies on. */
             if (snapshot_get_jpeg_ex(&buf, &len, 120) != 0 || !buf || !len) {
+                if (peer_gone(fd)) break;
+                if ((no_frame_ms += 120) > 15000) break;
                 usleep(120 * 1000); continue;
             }
+            no_frame_ms = 0;
             char part[160];
             int pn = snprintf(part, sizeof(part),
                 "--%s\r\nContent-Type: image/jpeg\r\n"
@@ -1278,10 +1308,35 @@ done:
     close(fd);
 }
 
+/* Cap on concurrent connection threads. Each thread uses a 64 KiB stack, so an
+ * unbounded "one detached thread per connection" accept loop lets a burst of
+ * connections (or a few stuck long-lived MJPEG streams) exhaust memory/threads.
+ * Above the cap we answer 503 and close instead of spawning. */
+#define HTTP_MAX_CONN 32
+static int             g_conn_count = 0;
+static pthread_mutex_t g_conn_lock  = PTHREAD_MUTEX_INITIALIZER;
+
+static void http_send_503(int fd)
+{
+    const char resp[] =
+        "HTTP/1.1 503 Service Unavailable\r\n"
+        "Content-Length: 20\r\n"
+        "Content-Type: text/plain\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "Server busy, retry.\n";
+    (void)send(fd, resp, sizeof(resp) - 1, MSG_NOSIGNAL);
+    shutdown(fd, SHUT_RDWR);
+    close(fd);
+}
+
 static void *conn_thread(void *arg)
 {
     int fd = (int)(intptr_t)arg;
     handle_conn(fd);
+    pthread_mutex_lock(&g_conn_lock);
+    g_conn_count--;
+    pthread_mutex_unlock(&g_conn_lock);
     return NULL;
 }
 
@@ -1322,6 +1377,17 @@ static void *accept_loop(void *arg)
         struct linger cl = { .l_onoff = 0, .l_linger = 0 };
         setsockopt(cfd, SOL_SOCKET, SO_LINGER, &cl, sizeof(cl));
 
+        /* Admission control: refuse past the cap instead of spawning. */
+        pthread_mutex_lock(&g_conn_lock);
+        int busy = (g_conn_count >= HTTP_MAX_CONN);
+        if (!busy) g_conn_count++;
+        pthread_mutex_unlock(&g_conn_lock);
+        if (busy) {
+            http_send_503(cfd);
+            fprintf(stderr, "[http] at connection cap (%d), 503\n", HTTP_MAX_CONN);
+            continue;
+        }
+
         pthread_t tid;
         pthread_attr_t attr;
         pthread_attr_init(&attr);
@@ -1335,21 +1401,13 @@ static void *accept_loop(void *arg)
                                 (void *)(intptr_t)cfd);
         pthread_attr_destroy(&attr);
         if (rc != 0) {
-            /* Thread creation failed (typically EAGAIN under load).
-             * Send a 503 so the browser shows an error instead of
-             * a blank page from "connection closed mid-handshake".
-             * Then close and move on; the next request will likely
-             * succeed once previous threads have drained. */
-            const char resp[] =
-                "HTTP/1.1 503 Service Unavailable\r\n"
-                "Content-Length: 20\r\n"
-                "Content-Type: text/plain\r\n"
-                "Connection: close\r\n"
-                "\r\n"
-                "Server busy, retry.\n";
-            (void)send(cfd, resp, sizeof(resp) - 1, MSG_NOSIGNAL);
-            shutdown(cfd, SHUT_RDWR);
-            close(cfd);
+            /* Thread creation failed (typically EAGAIN under load): undo the
+             * count, 503 and move on; the next request will likely succeed
+             * once previous threads have drained. */
+            pthread_mutex_lock(&g_conn_lock);
+            g_conn_count--;
+            pthread_mutex_unlock(&g_conn_lock);
+            http_send_503(cfd);
             fprintf(stderr, "[http] thread spawn failed (%s), 503\n",
                     strerror(rc));
         }
