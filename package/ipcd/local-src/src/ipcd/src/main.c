@@ -263,11 +263,13 @@ void capture_cfg_get(struct capture_cfg *out)
 int capture_cfg_set(const struct capture_cfg *in)
 {
     if (!in) return -1;
-    /* Saved under the lock, so that the file ends up with the last of two
-     * quick changes too. */
+    /* Persist first, and only commit the new config to RAM if the save
+     * succeeded — otherwise a failed write (full flash) would leave RAM and
+     * disk disagreeing. Held under the lock so two quick changes serialize and
+     * the file ends up with the last of them. */
     pthread_mutex_lock(&g_capture_cfg_mtx);
-    g_capture_cfg = *in;
     int rc = ipcd_cfg_save(in);
+    if (rc == 0) g_capture_cfg = *in;
     pthread_mutex_unlock(&g_capture_cfg_mtx);
     return rc;
 }
