@@ -270,12 +270,16 @@ static int hexv(int c) {
     return -1;
 }
 
-static void urldecode(const char *in, char *out, size_t cap)
+/* Length-bounded percent-decode: decode exactly in[0..inlen) into out (cap),
+ * stopping at the output cap. The limit is the decoded output size, so a value
+ * whose *encoded* form is long (lots of %XX / UTF-8) is no longer clipped by a
+ * fixed pre-decode buffer. */
+static void urldecode_n(const char *in, size_t inlen, char *out, size_t cap)
 {
     size_t o = 0;
-    for (size_t i = 0; in[i] && o + 1 < cap; ) {
+    for (size_t i = 0; i < inlen && o + 1 < cap; ) {
         if (in[i] == '+') { out[o++] = ' '; i++; }
-        else if (in[i] == '%' && in[i+1] && in[i+2]) {
+        else if (in[i] == '%' && i + 2 < inlen) {
             int h = hexv(in[i+1]), l = hexv(in[i+2]);
             if (h >= 0 && l >= 0) { out[o++] = (char)((h << 4) | l); i += 3; }
             else { out[o++] = in[i++]; }
@@ -283,6 +287,11 @@ static void urldecode(const char *in, char *out, size_t cap)
         else out[o++] = in[i++];
     }
     out[o] = 0;
+}
+
+static void urldecode(const char *in, char *out, size_t cap)
+{
+    urldecode_n(in, strlen(in), out, cap);
 }
 
 static int form_get(const char *body, const char *key, char *out, size_t cap)
@@ -294,10 +303,9 @@ static int form_get(const char *body, const char *key, char *out, size_t cap)
             const char *v = p + kl + 1;
             const char *amp = strchr(v, '&');
             size_t L = amp ? (size_t)(amp - v) : strlen(v);
-            char raw[256];
-            if (L >= sizeof(raw)) L = sizeof(raw) - 1;
-            memcpy(raw, v, L); raw[L] = 0;
-            urldecode(raw, out, cap);
+            /* Decode the field span directly, bounded by the output cap — no
+             * fixed pre-decode buffer that would clip long encoded values. */
+            urldecode_n(v, L, out, cap);
             return 0;
         }
         const char *amp = strchr(p, '&');
@@ -978,7 +986,12 @@ static void handle_conn(int fd)
         const char *body = buf + header_len;
         size_t blen = total - header_len;
         /* sanity: non-empty, looks like key=value config, not huge */
-        if (blen < 4 || blen > 15000 || !memchr(body, '=', blen)) {
+        /* Upper bound coherent with the request buffer: a non-streaming body is
+         * read into the 8192-byte buf (minus headroom), so anything larger
+         * never arrives here anyway. Rejecting it explicitly is clearer than
+         * the old 15000 limit, which the receive path could never deliver.
+         * Real configs are a couple of KB, well under this. */
+        if (blen < 4 || blen > 7168 || !memchr(body, '=', blen)) {
             send_text(fd, 400, "Bad config", "not a valid config file\n");
         } else {
             /* Atomic restore: cfg_restore_raw stages a .tmp, fsyncs and renames

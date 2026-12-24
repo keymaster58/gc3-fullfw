@@ -320,12 +320,25 @@ static void do_sound(void)
     }
 }
 
-/* ---------------- worker ---------------- */
+/* ---------------- worker ----------------
+ * A single persistent worker drains a FIFO queue, so events are delivered in
+ * the order they happened. The previous code spawned an independent detached
+ * thread per event; a slow network could then let an older ON publish land
+ * after a newer OFF, leaving the retained MQTT state stuck wrong. One ordered
+ * worker also means do_sound()'s last_play is touched by only one thread, so
+ * no data race there either. */
 struct job { int on; time_t t; };
 
-static void *worker(void *arg)
+#define MOTION_Q_MAX 8
+static struct job      g_mq[MOTION_Q_MAX];
+static int             g_mq_head = 0, g_mq_tail = 0, g_mq_count = 0;
+static int             g_mq_started = 0;
+static pthread_t       g_mq_tid;
+static pthread_mutex_t g_mq_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_mq_cv   = PTHREAD_COND_INITIALIZER;
+
+static void process_job(const struct job *j)
 {
-    struct job *j = arg;
     char webhook[200]; int mqtt_en, snap_en, sound_en;
     pthread_mutex_lock(&g_lock);
     snprintf(webhook, sizeof(webhook), "%s", g_webhook);
@@ -336,20 +349,47 @@ static void *worker(void *arg)
     if (mqtt_en)    do_mqtt(j->on);
     if (snap_en && j->on) do_snapshot(j->t);   /* snapshot on motion START only */
     if (sound_en && j->on) do_sound();         /* announce on motion START only */
-    free(j);
+}
+
+static void *motion_worker_loop(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        pthread_mutex_lock(&g_mq_lock);
+        while (g_mq_count == 0) pthread_cond_wait(&g_mq_cv, &g_mq_lock);
+        struct job j = g_mq[g_mq_head];
+        g_mq_head = (g_mq_head + 1) % MOTION_Q_MAX;
+        g_mq_count--;
+        pthread_mutex_unlock(&g_mq_lock);
+        process_job(&j);
+    }
     return NULL;
 }
 
 void motion_notify(int on)
 {
-    /* nothing to do? skip the thread */
+    /* nothing to do? skip */
     if (!g_webhook[0] && !g_mqtt_en && !g_snap_en && !g_sound_en) return;
-    struct job *j = malloc(sizeof(*j));
-    if (!j) return;
-    j->on = on; j->t = time(NULL);
-    pthread_t tid;
-    if (pthread_create(&tid, NULL, worker, j) != 0) { free(j); return; }
-    pthread_detach(tid);
+
+    pthread_mutex_lock(&g_mq_lock);
+    if (!g_mq_started) {
+        if (pthread_create(&g_mq_tid, NULL, motion_worker_loop, NULL) == 0) {
+            pthread_detach(g_mq_tid);
+            g_mq_started = 1;
+        }
+    }
+    if (g_mq_started) {
+        if (g_mq_count == MOTION_Q_MAX) {   /* full: drop oldest, keep latest state */
+            g_mq_head = (g_mq_head + 1) % MOTION_Q_MAX;
+            g_mq_count--;
+        }
+        g_mq[g_mq_tail].on = on;
+        g_mq[g_mq_tail].t  = time(NULL);
+        g_mq_tail = (g_mq_tail + 1) % MOTION_Q_MAX;
+        g_mq_count++;
+        pthread_cond_signal(&g_mq_cv);
+    }
+    pthread_mutex_unlock(&g_mq_lock);
 }
 
 /* HA MQTT discovery: publish a retained binary_sensor config once at boot so
