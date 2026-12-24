@@ -75,12 +75,14 @@ MK=$(pnum KERNEL); MR=$(pnum ROOTFS); MC=$(pnum CONFIG); MA=$(pnum APP)
 log "KERNEL=mtd$MK ROOTFS=mtd$MR CONFIG=mtd$MC APP=mtd$MA"
 
 # ------------------------------------------------------------- board detect --
-# GC1 = Anyka AK3918EV330 (SmartSens SC2331); the installer ships a matching
-# custom KERNEL and flashes KERNEL + ROOTFS.
-# GC3 = Anyka AK3918AV130 (GalaxyCore gc20c3); its stock kernel 4.4.x already
-# boots a squashfs rootfs with init=/sbin/init, so we keep the stock KERNEL and
-# APP untouched and flash the ROOTFS only. The shipped uImage is the EV330
-# kernel and must NEVER be written to an AV130 (cross-flash guard below).
+# The GNCC GC3 ships with more than one internal board (tell them apart by FCC
+# ID: 2A24P-GC1 / 2A3PR-GC3 -- both the same product). We detect the board here:
+# EV330 (Anyka AK3918EV330, SmartSens SC2331): the installer ships a matching
+#   custom KERNEL and flashes KERNEL + ROOTFS.
+# AV130 (Anyka AK3918AV130, GalaxyCore gc20c3): its stock kernel 4.4.x already
+#   boots a squashfs rootfs with init=/sbin/init, so we keep the stock KERNEL
+#   and APP untouched and flash the ROOTFS only. The shipped uImage is the EV330
+#   kernel and must NEVER be written to an AV130 (cross-flash guard below).
 BOARD=ev330
 if [ -e /usr/modules/sensor_gc20c3.ko ] || ls /etc/isp_gc20c3*.conf >/dev/null 2>&1; then
   BOARD=av130
@@ -99,13 +101,13 @@ if [ -z "$ISP" ];      then [ "$FORCE" = yes ] || fail "ISP tuning isp_*.conf no
 log "vendor files to extract: ${CFG80211:-none} ; ${ISP:-none}"
 
 # -------------------------------------------------- card files + size check --
-# ROOTFS + mtdflash are always needed; uImage only on EV330 (GC1).
+# ROOTFS + mtdflash are always needed; uImage only on an EV330 board.
 for f in root.sqsh4 mtdflash; do [ -s "$CARD/$f" ] || fail "missing card file: $f"; done
 cp "$CARD/mtdflash" $W/mtdflash; chmod +x $W/mtdflash
 rs=$(stat -c%s "$CARD/root.sqsh4")
 [ "$rs" -le "$(psize ROOTFS)" ] || fail "root.sqsh4 ($rs) larger than ROOTFS partition"
 if [ "$BOARD" = ev330 ]; then
-  [ -s "$CARD/uImage" ] || fail "missing card file: uImage (required on GC1/EV330)"
+  [ -s "$CARD/uImage" ] || fail "missing card file: uImage (required on an EV330 board)"
   ks=$(stat -c%s "$CARD/uImage")
   [ "$ks" -le "$(psize KERNEL)" ] || fail "uImage ($ks) larger than KERNEL partition"
   log "card files ok: uImage=$ks root.sqsh4=$rs"

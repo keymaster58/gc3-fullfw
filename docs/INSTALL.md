@@ -1,23 +1,24 @@
 # Installing GC3-FullFW (first time, from stock firmware)
 
-This converts a **stock** GNCC GC1 or GC3 to GC3-FullFW over the stock
-firmware's factory `wifitest` hook. It is copyright-clean: the card carries only
-free software; the Anyka vendor libraries/modules are read from your own
-camera's flash during the install and are never redistributed.
+This converts a **stock** GNCC GC3 to GC3-FullFW over the stock firmware's
+factory `wifitest` hook. It is copyright-clean: the card carries only free
+software; the Anyka vendor libraries/modules are read from your own camera's
+flash during the install and are never redistributed.
 
-One card serves both cameras. The installer detects the hardware and installs
-the right way for each — you don't need to know which board is inside:
+The GC3 ships with more than one internal board. One card handles all of them —
+the installer detects the hardware and installs the right way; you don't need to
+know which board is inside:
 
-- **GC1 / AK3918EV330** — flashes KERNEL **and** ROOTFS.
-- **GC3 / AK3918AV130** — flashes **ROOTFS only** and keeps the camera's own
+- **AK3918EV330 board** — flashes KERNEL **and** ROOTFS.
+- **AK3918AV130 board** — flashes **ROOTFS only** and keeps the camera's own
   stock kernel (its 4.4 kernel already boots our rootfs). The shipped kernel is
-  never written to a GC3.
+  never written to an AV130.
 
 ## You need
 
-- A GNCC **GC1 or GC3** **on its stock firmware** (check the FCC ID on the
-  label — see [06-supported-cameras.md](06-supported-cameras.md)). If it already
-  runs GC3-FullFW, this is the wrong guide — use [UPDATE.md](UPDATE.md) instead.
+- A GNCC **GC3** **on its stock firmware** (check the FCC ID on the label — see
+  [06-supported-cameras.md](06-supported-cameras.md)). If it already runs
+  GC3-FullFW, this is the wrong guide — use [UPDATE.md](UPDATE.md) instead.
 - A microSD card (FAT32).
 - `gc3-fullfw-installer.zip` from the [latest release](../../releases).
 
@@ -74,14 +75,14 @@ the right way for each — you don't need to know which board is inside:
 
 Depends on the board (auto-detected):
 
-- **GC1 / EV330** — flashes **KERNEL** (mtd4) and the free **ROOTFS** (mtd5).
-- **GC3 / AV130** — flashes **ROOTFS** (mtd5) only; the stock **KERNEL** (mtd4)
+- **EV330 board** — flashes **KERNEL** (mtd4) and the free **ROOTFS** (mtd5).
+- **AV130 board** — flashes **ROOTFS** (mtd5) only; the stock **KERNEL** (mtd4)
   is kept.
 
 On **both**, the stock **APP** partition (mtd7) is left in place — it keeps
 serving Anyka's vendor libraries and kernel modules at runtime. The vendor files
 that live in the stock ROOTFS and are needed after it is replaced — `cfg80211.ko`
-and the proprietary ISP tuning for your sensor (`isp_sc2331…` on GC1,
+and the proprietary ISP tuning for your sensor (`isp_sc2331…` on an EV330,
 `isp_gc20c3…` on GC3) — are copied into **CONFIG** (mtd6) during the install, so
 nothing proprietary is shipped in the image. Your Wi-Fi/login live in CONFIG too.
 
@@ -99,12 +100,12 @@ The installer saved your camera's own stock **KERNEL**, **ROOTFS** and **APP**
 to `wifitest/backup-<id>/` on the card before flashing. You only need to put
 back what was actually changed:
 
-- **GC3 / AV130** — only **ROOTFS** (mtd5) was written. Flashing the stock
+- **AV130 board** — only **ROOTFS** (mtd5) was written. Flashing the stock
   `backup-<id>/rootfs.bin` back (the kernel and APP are already stock) returns
   the camera to factory. The easiest way is the SD **autoupdate** with a
   stock-ROOTFS `update.gc3fw` package (no reset button, no PC) — see
   [03-flashing-and-recovery.md](03-flashing-and-recovery.md).
-- **GC1 / EV330** — **KERNEL** and **ROOTFS** were written; restore both from
+- **EV330 board** — **KERNEL** and **ROOTFS** were written; restore both from
   the backup via the U-Boot SD method.
 
 Full details, both methods, and the board-specific flash offsets are in

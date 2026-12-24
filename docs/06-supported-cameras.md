@@ -1,24 +1,25 @@
 # Supported cameras
 
-GC3-FullFW runs on the **GNCC GC1** and **GNCC GC3** indoor cameras.
+GC3-FullFW runs on the **GNCC GC3** indoor camera.
 
-You don't need to know which board is inside. GNCC has shipped these cameras
-with more than one internal board (e.g. Anyka AK3918EV330 and AK3918AV130); the
-firmware **detects the hardware automatically** and installs the right way for
-each. What matters is only that your camera is one of the models below.
+The GC3 is sold under that one name, but GNCC has shipped it with more than one
+internal board (e.g. Anyka AK3918EV330 and AK3918AV130). You don't need to know
+which one you have — the firmware **detects the hardware automatically** and
+installs the right way for each.
 
 ## Identify your camera by its FCC ID
 
 The **FCC ID** is printed on the label on the underside of the camera (and on
-the box). If it matches one of these, the firmware runs on it:
+the box). The GC3 has shipped under two FCC IDs; **both run the firmware**:
 
-| Camera | FCC ID |
+| FCC ID | Camera |
 | --- | --- |
-| GNCC GC1 | `2A24P-GC1` |
-| GNCC GC3 | `2A3PR-GC3` |
+| `2A24P-GC1` | GNCC GC3 |
+| `2A3PR-GC3` | GNCC GC3 |
 
-Multi-packs of the same model (e.g. GC3-2P, GC3-4P) carry the same FCC ID and
-are the same camera.
+(The `GC1`/`GC3` suffix is only part of the FCC identifier — it is **not** a
+different product. Multi-packs such as GC3-2P / GC3-4P are the same camera and
+carry the same FCC ID.)
 
 > The installer also checks the hardware itself before writing anything and
 > saves a full backup of the stock firmware to the SD card, so a camera it does

@@ -30,7 +30,7 @@ esac
 
 # Board tag for the cross-flash guard in S05autoupdate. Override with BOARD=.
 # The ROOTFS is board-neutral (both ipcd builds, chosen at boot) -> any.
-# A KERNEL/full image is the EV330 (GC1) kernel -> ev330 (refused on AV130).
+# A KERNEL/full image is the EV330 kernel -> ev330 (refused on AV130).
 if [ -z "${BOARD:-}" ]; then
   case "$TGT" in full) BOARD=ev330 ;; *) BOARD=any ;; esac
 fi

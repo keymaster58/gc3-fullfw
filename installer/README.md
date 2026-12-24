@@ -1,11 +1,11 @@
 # GC3-FullFW first-install card (wifitest factory hook)
 
-Converts a **stock** GNCC GC1 or GC3 (Anyka AK3918EV330/SC2331 or AV130/gc20c3)
-to GC3-FullFW over the stock firmware's factory `wifitest` hook — copyright-clean:
-the card carries only free software; every Anyka vendor library/module, and the
-proprietary ISP tuning, is read from the camera's own flash during the install
-and never redistributed. One card serves both boards; `install.sh` detects which
-one it is on.
+Converts a **stock** GNCC GC3 to GC3-FullFW over the stock firmware's factory
+`wifitest` hook — copyright-clean: the card carries only free software; every
+Anyka vendor library/module, and the proprietary ISP tuning, is read from the
+camera's own flash during the install and never redistributed. The GC3 ships
+with more than one internal board (Anyka AK3918EV330/SC2331 or AV130/gc20c3);
+one card serves both — `install.sh` detects which one it is on.
 
 ## What ends up on the SD card
 
@@ -28,11 +28,11 @@ Buildroot build in this repo (`board/anyka/`); `mtdflash` builds from
 
 ## How the install stays copyright-clean
 
-* Flashes **KERNEL + ROOTFS** on GC1/EV330, and **ROOTFS only** on GC3/AV130
+* Flashes **KERNEL + ROOTFS** on EV330, and **ROOTFS only** on AV130
   (its stock kernel is kept). The stock **APP** partition is left untouched on
   both and keeps serving the vendor `.so`/`.ko` at `/usr` (ro).
 * The vendor files that live in the stock ROOTFS — `cfg80211.ko` and the
-  proprietary ISP tuning (`isp_sc2331…` on GC1, `isp_gc20c3…` on GC3) — are
+  proprietary ISP tuning (`isp_sc2331…` on an EV330 board, `isp_gc20c3…` on an AV130) — are
   copied into the camera's **CONFIG** partition during install (`cfg80211.ko` is
   gzip-compressed to fit the ~400 K jffs2; the firmware gunzips it at boot in
   `S40wifi`).

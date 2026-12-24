@@ -23,7 +23,7 @@ for the raw/U-Boot/programmer methods below. (The U-Boot SD method writes by
 partition *name*, so it is offset-independent; the offsets matter for the SPI
 programmer and for `xxd`/`dd` on a dump.)
 
-| Partition | GC1 / EV330 offset | GC3 / AV130 offset | Size |
+| Partition | EV330 offset | AV130 offset | Size |
 | --- | --- | --- | --- |
 | DTB | `0x42000` (48K) | `0x42000` (64K) | — |
 | KERNEL (mtd4) | `0x04e000` | `0x052000` | 1800K |
@@ -174,7 +174,7 @@ the button.
 Restore only what the install actually changed (see "What it changes" in
 [INSTALL.md](INSTALL.md)):
 
-- **GC3 / AV130** — only **ROOTFS** (mtd5) was written; the stock KERNEL and APP
+- **AV130** — only **ROOTFS** (mtd5) was written; the stock KERNEL and APP
   are still in place. So putting the stock ROOTFS back returns it to factory.
   Two easy ways, no programmer and no open case:
   - **Autoupdate (simplest, camera still boots GC3-FullFW):** wrap the stock
@@ -185,13 +185,13 @@ Restore only what the install actually changed (see "What it changes" in
   - **U-Boot SD:** a card with `root.sqsh4` = your stock `mtd5`, plus a
     `test_file`, and the reset-button method below. You do **not** need `uImage`
     or `usr.sqsh4` — those partitions are already stock.
-- **GC1 / EV330** — **KERNEL** and **ROOTFS** were written; restore both
+- **EV330** — **KERNEL** and **ROOTFS** were written; restore both
   (`uImage` = stock mtd4, `root.sqsh4` = stock mtd5) by the U-Boot SD method.
   APP was not touched, so `usr.sqsh4` is optional.
 
 Your camera's own stock partitions are in `wifitest/backup-<id>/` on the install
-card (and in your full dump). Flashing the wrong board's images — e.g. a GC1
-`uImage` onto a GC3 — can leave it unbootable, so only ever use **that camera's
+card (and in your full dump). Flashing the wrong board's images — e.g. an EV330
+`uImage` onto an AV130 — can leave it unbootable, so only ever use **that camera's
 own** backup.
 
 ### The camera boots but misbehaves
@@ -237,7 +237,7 @@ put() {   # put <image> <offset> <partition size>
     dd of=firmware_new.bin bs=1 seek=$(($2)) conv=notrunc status=none
   dd if=$1 of=firmware_new.bin bs=4096 seek=$(($2/4096)) conv=notrunc status=none
 }
-# offsets/sizes below are GC1 / EV330; for GC3 / AV130 use:
+# offsets/sizes below are EV330; for AV130 use:
 #   put uImage          0x052000 1843200
 #   put rootfs.squashfs 0x214000 1671168
 #   put app.squashfs    0x410000 4128768
@@ -248,7 +248,7 @@ stat -c%s firmware_new.bin        # must still be 8388608
 ```
 
 > The `put` offsets, the `cmp` boot-area length, and the `layout.txt` ranges
-> below are all **GC1 / EV330** values. On a **GC3 / AV130** substitute the GC3
+> below are all **EV330** values. On a **AV130** substitute the GC3
 > offsets from the table near the top of this page (boot area is `0x0`–`0x52000`,
 > and the `layout.txt` ranges shift accordingly). Always flash a GC3 only from a
 > GC3's own dump.

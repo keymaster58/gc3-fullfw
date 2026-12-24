@@ -52,20 +52,20 @@ From the kernel command line (`cat /proc/cmdline`, the `mtdparts=` argument):
 | 6 | CONFIG | `0x3a8000` | 400K | jffs2, mounted `/etc/config` — writable |
 | 7 | APP | `0x40c000` | 4048K | squashfs, mounted `/usr` |
 
-> **The offsets above are for the GC1 / EV330 board.** The GC3 / AV130 has a
+> **The offsets above are for the EV330 board.** The AV130 has a
 > larger DTB partition that shifts everything after it (KERNEL `0x052000`,
 > ROOTFS `0x214000`, CONFIG `0x3ac000`, APP `0x410000` of 4032K). Always read
 > your own camera's `cat /proc/cmdline` / `cat /proc/mtd` rather than assuming;
 > both boards' offsets are tabulated in
 > [03-flashing-and-recovery.md](03-flashing-and-recovery.md).
 
-This firmware writes KERNEL (GC1 only), ROOTFS and APP¹. UBOOT, ENV, ENVBK and
+This firmware writes KERNEL (EV330 only), ROOTFS and APP¹. UBOOT, ENV, ENVBK and
 DTB are left untouched, which is what keeps the U-Boot SD-card recovery working
 whatever happens to your rootfs.
 
-> ¹ On install the GC3 writes **ROOTFS only** (its stock kernel is kept); the
-> GC1 writes KERNEL + ROOTFS. Neither writes APP — it stays stock and serves the
-> vendor libraries. See [INSTALL.md](INSTALL.md).
+> ¹ On install an AV130 board writes **ROOTFS only** (its stock kernel is kept);
+> an EV330 board writes KERNEL + ROOTFS. Neither writes APP — it stays stock and
+> serves the vendor libraries. See [INSTALL.md](INSTALL.md).
 
 Useful constants, in bytes and in 4K blocks:
 

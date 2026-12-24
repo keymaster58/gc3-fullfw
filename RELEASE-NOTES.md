@@ -22,16 +22,18 @@
   USB symbols and `wlan0` never appeared. Those two modules are now shipped in
   the ROOTFS under `/lib/modules/4.4.302-cip94/` (vermagic matches the kept
   stock kernel) and `S40wifi` loads them by path before the Anyka USB host and
-  Wi-Fi drivers. GC1/EV330 is unaffected (USB is built into its kernel; the
+  Wi-Fi drivers. The EV330 board is unaffected (USB is built into its kernel; the
   path does not exist there and it falls back to modprobe as before).
 
-**Targets:**
-- GC1 / Anyka **AK3918EV330** (ANYKAH3B board, SmartSens SC2331) — unchanged
-- GC3 / Anyka **AK3918AV130** (GalaxyCore gc20c3) — **new in 1.2**
+**Target:** the **GNCC GC3** indoor camera. It is sold under one name but ships
+with more than one internal board; the firmware handles both (identify a unit by
+its FCC ID — `2A24P-GC1` or `2A3PR-GC3` — see `docs/06-supported-cameras.md`):
+- Anyka **AK3918EV330** (ANYKAH3B board, SmartSens SC2331) — supported since 1.0
+- Anyka **AK3918AV130** (GalaxyCore gc20c3) — **new in 1.2**
 
 ## Changes in 1.2
 
-- **Second board supported (AK3918AV130 / "GC3").** One installer card now
+- **Second board supported (AK3918AV130).** One installer card now
   serves both boards: it detects the SoC+sensor and, on an AV130, flashes the
   ROOTFS only while keeping the camera's own stock 4.4 kernel and APP
   partition (which already boot a squashfs rootfs). The EV330 kernel is never

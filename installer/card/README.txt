@@ -5,12 +5,12 @@
 WHAT THIS IS
   A microSD-card installer that converts a GNCC camera from the stock cloud
   firmware to the GC3-FullFW open firmware (RTSP / ONVIF / local web UI, no
-  cloud). ONE card serves both supported boards; it detects which one it is
-  running on and installs the right way:
-    - GC1  = Anyka AK3918EV330 + SmartSens SC2331  -> flashes KERNEL + ROOTFS
-    - GC3  = Anyka AK3918AV130 + GalaxyCore gc20c3  -> flashes ROOTFS only and
-             keeps the camera's own stock kernel (its 4.4 kernel already boots
-             our rootfs). The shipped kernel is never written to a GC3.
+  cloud). The GC3 ships with more than one internal board; ONE card serves all
+  of them -- it detects which one it is running on and installs the right way:
+    - AK3918EV330 board (SmartSens SC2331)   -> flashes KERNEL + ROOTFS
+    - AK3918AV130 board (GalaxyCore gc20c3)  -> flashes ROOTFS only and keeps
+             the camera's own stock kernel (its 4.4 kernel already boots our
+             rootfs). The shipped kernel is never written to an AV130.
 
   It is COPYRIGHT-CLEAN: this card carries only free software -- the Linux
   kernel and two mainline Linux USB modules (GPL), BusyBox (GPL), Dropbear
@@ -25,8 +25,8 @@ HOW IT WORKS (no vendor blob ever leaves the camera)
     the install does not depend on any stock tool).
   * At that moment the stock APP partition is mounted at /usr, so all vendor
     .so libraries and kernel modules are present on the camera itself.
-  * The installer flashes our free images (KERNEL + ROOTFS on GC1; ROOTFS only
-    on GC3) and LEAVES THE STOCK APP PARTITION UNTOUCHED -- it keeps serving
+  * The installer flashes our free images (KERNEL + ROOTFS on EV330; ROOTFS only
+    on AV130) and LEAVES THE STOCK APP PARTITION UNTOUCHED -- it keeps serving
     the vendor libraries/modules at runtime (mounted read-only at /usr).
   * The two vendor files that live in the stock ROOTFS (cfg80211.ko and the
     ISP tuning for this camera's sensor) are copied into the camera's CONFIG
@@ -90,10 +90,10 @@ REVERT  (back to stock)
 ---------------------------------------------------------------------------
   Your camera's own stock KERNEL, ROOTFS and APP were saved to
   /wifitest/backup-<id>/ before flashing. Restore only what changed:
-    - GC3 / AV130: only ROOTFS (mtd5) was written -- put the stock ROOTFS back
+    - AV130 board: only ROOTFS (mtd5) was written -- put the stock ROOTFS back
       (kernel + APP are already stock). Easiest is the SD autoupdate with a
       stock-ROOTFS update.gc3fw; or the U-Boot SD method with root.sqsh4 only.
-    - GC1 / EV330: KERNEL + ROOTFS were written -- restore both via U-Boot SD.
+    - EV330 board: KERNEL + ROOTFS were written -- restore both via U-Boot SD.
   APP (mtd7) was never changed on either board. Only ever use THIS camera's own
   backup. Full steps: docs/03-flashing-and-recovery.md.
 
