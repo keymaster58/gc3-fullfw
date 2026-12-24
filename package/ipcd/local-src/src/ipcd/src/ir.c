@@ -303,6 +303,15 @@ void ir_set_softps_hold(int seconds)
     fprintf(stderr, "[ir] softps hold -> %d s\n", g_softps_hold_s);
 }
 
+/* Getters so cfgfile.c can persist these on a full config rewrite. */
+unsigned ir_get_peek_interval(void)
+{
+    return peek_interval_polls * IR_POLL_PERIOD_MS / 1000;
+}
+int ir_get_softps(void)         { return g_softps_want; }
+int ir_get_softps_confirm(void) { return g_softps_confirm; }
+int ir_get_softps_hold(void)    { return g_softps_hold_s; }
+
 /* Initialise the vendor detector. Returns 1 if soft_ps is usable. */
 static int softps_init(void)
 {

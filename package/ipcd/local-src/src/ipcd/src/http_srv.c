@@ -562,7 +562,15 @@ static void handle_conn(int fd)
             header_done = 1;
             header_len = (size_t)(eoh - buf) + 4;
             char *cl = strcasestr(buf, "Content-Length:");
-            if (cl) content_len = strtol(cl + 15, NULL, 10);
+            if (cl) {
+                errno = 0;
+                char *clend = NULL;
+                long v = strtol(cl + 15, &clend, 10);
+                /* Reject a missing, negative or out-of-range length rather than
+                 * letting a negative value cast to a huge size_t below. */
+                if (clend == cl + 15 || errno != 0 || v < 0) { goto done; }
+                content_len = v;
+            }
             break;
         }
     }
@@ -943,15 +951,14 @@ static void handle_conn(int fd)
         if (blen < 4 || blen > 15000 || !memchr(body, '=', blen)) {
             send_text(fd, 400, "Bad config", "not a valid config file\n");
         } else {
-            int wf = open("/etc/config/ipcd.conf", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (wf < 0) { send_text(fd, 500, "ERR", "write failed\n"); }
-            else {
-                int w = file_write_all(wf, body, blen); close(wf); sync();
-                if (w != 0) send_text(fd, 500, "ERR", "write failed\n");
-                else {
-                    send_json(fd, "{\"ok\":true,\"msg\":\"restored, rebooting\"}");
-                    reboot_later();
-                }
+            /* Atomic restore: cfg_restore_raw stages a .tmp, fsyncs and renames
+             * under the shared config lock, so a failed or partial write never
+             * truncates the live config and never races cfg_set_key. */
+            if (cfg_restore_raw(body, blen) != 0) {
+                send_text(fd, 500, "ERR", "write failed\n");
+            } else {
+                send_json(fd, "{\"ok\":true,\"msg\":\"restored, rebooting\"}");
+                reboot_later();
             }
         }
     }
@@ -1243,13 +1250,15 @@ static void handle_conn(int fd)
             /* Default stack — do NOT call setstacksize here. */
             if (pthread_create(&rtid, &rattr,
                     capture_restart_thread, NULL) != 0) {
-                /* Fall back to inline restart (may RST the conn,
-                 * but at least the config is saved). */
+                /* Do NOT fall back to an inline capture_restart() here: this
+                 * HTTP connection thread has only a 64 KB stack and capture
+                 * teardown needs far more, which is the very stack overflow
+                 * this detached thread exists to avoid. The new config is
+                 * already persisted, so log and let it take effect on the next
+                 * capture restart or reboot rather than crashing the daemon. */
                 fprintf(stderr,
-                    "[http] restart thread spawn failed, "
-                    "falling back to inline restart\n");
-                stats_sampler_stop();
-                if (capture_restart() == 0) stats_sampler_start();
+                    "[http] restart thread spawn failed (%s); config saved, "
+                    "will apply on next restart/reboot\n", strerror(errno));
             }
             pthread_attr_destroy(&rattr);
         }
@@ -1333,7 +1342,7 @@ static void *accept_loop(void *arg)
              * succeed once previous threads have drained. */
             const char resp[] =
                 "HTTP/1.1 503 Service Unavailable\r\n"
-                "Content-Length: 21\r\n"
+                "Content-Length: 20\r\n"
                 "Content-Type: text/plain\r\n"
                 "Connection: close\r\n"
                 "\r\n"

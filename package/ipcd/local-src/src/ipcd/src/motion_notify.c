@@ -163,6 +163,35 @@ static int mqtt_putstr(unsigned char *p, const char *s)
     return l + 2;
 }
 
+/* Device-unique suffix for the MQTT client-id: the interface MAC (hex, no
+ * separators). A client-id must be unique per broker — using only the PID
+ * (as before) collides when two cameras happen to start ipcd at the same PID,
+ * and the broker then kicks one of them into a connect/disconnect loop.
+ * Falls back to the PID only if no MAC can be read. */
+static void mqtt_dev_suffix(char *out, size_t cap)
+{
+    const char *ifs[] = { "wlan0", "eth0", "ra0", NULL };
+    for (int i = 0; ifs[i]; i++) {
+        char path[64];
+        snprintf(path, sizeof(path), "/sys/class/net/%s/address", ifs[i]);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        char raw[32] = {0};
+        char *got = fgets(raw, sizeof(raw), f);
+        fclose(f);
+        if (!got) continue;
+        size_t o = 0;
+        for (size_t k = 0; raw[k] && o + 1 < cap; k++) {
+            char c = raw[k];
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                (c >= 'A' && c <= 'F')) out[o++] = c;
+        }
+        out[o] = 0;
+        if (o >= 12 && strcmp(out, "000000000000") != 0) return;  /* real MAC */
+    }
+    snprintf(out, cap, "%ld", (long)getpid());   /* fallback */
+}
+
 static void do_mqtt(int on)
 {
     char host[80], user[64], pass[64], topic[120]; int port;
@@ -187,7 +216,8 @@ static void do_mqtt(int on)
     if (user[0] && pass[0]) cf |= 0x40;
     vh[n++] = (unsigned char)cf;
     vh[n++] = 0x00; vh[n++] = 0x3c;            /* keepalive 60s */
-    char cid[48]; snprintf(cid, sizeof(cid), "ipcd-%ld", (long)getpid());
+    char ds[16]; mqtt_dev_suffix(ds, sizeof(ds));
+    char cid[48]; snprintf(cid, sizeof(cid), "ipcd-%s", ds);
     n += mqtt_putstr(vh + n, cid);
     if (user[0]) n += mqtt_putstr(vh + n, user);
     if (user[0] && pass[0]) n += mqtt_putstr(vh + n, pass);
@@ -542,7 +572,8 @@ static void *mqtt_sub_thread(void *arg)
         int cf = 0x02 | 0x04 | 0x20;                 /* clean + will + will-retain (will QoS 0) */
         if (user[0]) cf |= 0x80; if (user[0] && pass[0]) cf |= 0x40;
         vh[n++] = (unsigned char)cf; vh[n++] = 0x00; vh[n++] = 0x3c;
-        char cid[48]; snprintf(cid, sizeof(cid), "ipcd-sub-%ld", (long)getpid());
+        char ds[16]; mqtt_dev_suffix(ds, sizeof(ds));
+        char cid[48]; snprintf(cid, sizeof(cid), "ipcd-sub-%s", ds);
         n += mqtt_putstr(vh + n, cid);
         n += mqtt_putstr(vh + n, availt);            /* will topic   */
         n += mqtt_putstr(vh + n, "offline");         /* will message */

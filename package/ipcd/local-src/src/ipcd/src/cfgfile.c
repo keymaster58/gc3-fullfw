@@ -270,6 +270,12 @@ int ipcd_cfg_load(struct capture_cfg *cfg)
 /* ---------------------------------------------------------------- */
 /* Save                                                             */
 /* ---------------------------------------------------------------- */
+/* One lock for every writer of IPCD_CONF_PATH (full rewrite in
+ * cfg_save_locked, surgical cfg_set_key, and credential saves). They all
+ * stage the same ipcd.conf.tmp and rename it, so they must be mutually
+ * exclusive — two writers racing the same .tmp would corrupt it. */
+static pthread_mutex_t g_cfg_write_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int cfg_save_locked(const struct capture_cfg *cfg)
 {
     char tmp[sizeof(IPCD_CONF_PATH) + 8];
@@ -367,6 +373,34 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         osd_cfg_get_name(), osd_cfg_get_name_top(),
         osd_cfg_get_outline(), osd_cfg_get_tz());
 
+    /* Image controls (isp_ctl.c), IR soft-photosensor / peek (ir.c), RTP-over-
+     * UDP flag (rtsp_server.c) and the privacy mask (mask.c). These are not in
+     * struct capture_cfg; before this they were parsed on load but dropped on a
+     * full rewrite, so e.g. saving credentials wiped a configured privacy mask.
+     * Read them back from their owning modules and persist them here. */
+    {
+        int br = 0, co = 0, fl = -1;
+        isp_ctl_get(&br, &co, &fl);
+        fprintf(f,
+            "img_brightness = %d\n"
+            "img_contrast  = %d\n"
+            "img_flip      = %d\n"
+            "ir_peek_s     = %u\n"
+            "ir_softps     = %d\n"
+            "ir_softps_confirm = %d\n"
+            "ir_softps_hold_s  = %d\n"
+            "rtsp_udp      = %d\n",
+            br, co, fl,
+            ir_get_peek_interval(), ir_get_softps(),
+            ir_get_softps_confirm(), ir_get_softps_hold(),
+            g_rtsp_udp ? 1 : 0);
+
+        char maskbuf[256];
+        if (mask_to_csv(maskbuf, sizeof(maskbuf)) > 0 && maskbuf[0]) {
+            fprintf(f, "mask          = %s\n", maskbuf);
+        }
+    }
+
     if (cfg->sensor_cfg_path && cfg->sensor_cfg_path[0]) {
         fprintf(f, "sensor_cfg    = %s\n", cfg->sensor_cfg_path);
     }
@@ -382,11 +416,21 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         fprintf(f, "http_pass     = %s\n", g_http_pass);
     }
 
-    /* fsync + close so the bytes are on disk before rename. */
-    fflush(f);
+    /* Durability + error handling: a full disk makes fprintf fail silently, so
+     * check ferror before we trust the file. fsync the bytes, and verify every
+     * step. On any failure keep the existing good config (don't rename). */
+    int werr = ferror(f);
+    if (fflush(f) != 0) werr = 1;
     int fd = fileno(f);
-    if (fd >= 0) fsync(fd);
-    fclose(f);
+    if (fd >= 0 && fsync(fd) != 0) werr = 1;
+    if (fclose(f) != 0) werr = 1;          /* fclose can flush+fail too */
+
+    if (werr) {
+        fprintf(stderr, "[cfg] write to %s failed: %s — keeping old config\n",
+                tmp, strerror(errno));
+        unlink(tmp);
+        return -1;
+    }
 
     if (rename(tmp, IPCD_CONF_PATH) != 0) {
         fprintf(stderr, "[cfg] rename %s -> %s failed: %s\n",
@@ -400,11 +444,10 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
 
 int ipcd_cfg_save(const struct capture_cfg *cfg)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* one .tmp file */
     if (!cfg) return -1;
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&g_cfg_write_lock);
     int rc = cfg_save_locked(cfg);
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&g_cfg_write_lock);
     return rc;
 }
 
@@ -414,56 +457,101 @@ int ipcd_cfg_save(const struct capture_cfg *cfg)
  * other keys (ir_softps, …) must survive. key/val must be plain tokens. */
 int cfg_set_key(const char *key, const char *val)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     if (!key || !key[0] || !val) return -1;
+    /* Reject values that could inject extra config lines. */
+    if (strchr(val, '\n') || strchr(val, '\r')) return -1;
 
-    pthread_mutex_lock(&lock);
-
-    char lines[8192];
-    size_t used = 0;
-    int replaced = 0;
-    FILE *f = fopen(IPCD_CONF_PATH, "r");
-    if (f) {
-        char ln[512];
-        while (fgets(ln, sizeof(ln), f)) {
-            /* match "  key = ..." ignoring leading space */
-            const char *p = ln; while (*p == ' ' || *p == '\t') p++;
-            size_t klen = strlen(key);
-            int match = !strncmp(p, key, klen);
-            if (match) { const char *q = p + klen;
-                while (*q == ' ' || *q == '\t') q++;
-                match = (*q == '='); }
-            char out[512]; int n;
-            if (match && !replaced) {
-                n = snprintf(out, sizeof(out), "%s = %s\n", key, val);
-                replaced = 1;
-            } else {
-                n = snprintf(out, sizeof(out), "%s", ln);
-            }
-            if (n > 0 && used + (size_t)n < sizeof(lines)) {
-                memcpy(lines + used, out, (size_t)n); used += (size_t)n;
-            }
-        }
-        fclose(f);
-    }
-    if (!replaced) {
-        char out[512];
-        int n = snprintf(out, sizeof(out), "%s = %s\n", key, val);
-        if (n > 0 && used + (size_t)n < sizeof(lines)) {
-            memcpy(lines + used, out, (size_t)n); used += (size_t)n;
-        }
-    }
+    pthread_mutex_lock(&g_cfg_write_lock);
 
     char tmp[sizeof(IPCD_CONF_PATH) + 8];
     snprintf(tmp, sizeof(tmp), "%s.tmp", IPCD_CONF_PATH);
     FILE *o = fopen(tmp, "w");
-    int rc = -1;
-    if (o) {
-        if (fwrite(lines, 1, used, o) == used) rc = 0;
-        fclose(o);
-        if (rc == 0 && rename(tmp, IPCD_CONF_PATH) != 0) rc = -1;
+    if (!o) { pthread_mutex_unlock(&g_cfg_write_lock); return -1; }
+
+    /* Stream the existing file line by line into the tmp file, replacing the
+     * first matching key. No fixed accumulation buffer (so nothing is silently
+     * dropped at a size limit) and no snprintf-length memcpy (so no OOB). A
+     * line longer than the 512-byte read buffer is copied in chunks intact. */
+    int werr = 0, replaced = 0;
+    size_t klen = strlen(key);
+    FILE *f = fopen(IPCD_CONF_PATH, "r");
+    if (f) {
+        char ln[512];
+        int at_line_start = 1;   /* this read begins a fresh logical line */
+        int skipping = 0;        /* dropping the tail chunks of a replaced line */
+        while (fgets(ln, sizeof(ln), f)) {
+            int ends_line = (strchr(ln, '\n') != NULL);
+            if (skipping) {                 /* drop continuation of old long line */
+                if (ends_line) skipping = 0;
+                at_line_start = ends_line;
+                continue;
+            }
+            if (at_line_start && !replaced) {
+                const char *p = ln; while (*p == ' ' || *p == '\t') p++;
+                if (!strncmp(p, key, klen)) {
+                    const char *q = p + klen;
+                    while (*q == ' ' || *q == '\t') q++;
+                    if (*q == '=') {
+                        if (fprintf(o, "%s = %s\n", key, val) < 0) werr = 1;
+                        replaced = 1;
+                        if (!ends_line) skipping = 1;  /* old line was chunked */
+                        at_line_start = ends_line;
+                        continue;
+                    }
+                }
+            }
+            if (fputs(ln, o) == EOF) werr = 1;
+            at_line_start = ends_line;
+        }
+        fclose(f);
     }
-    pthread_mutex_unlock(&lock);
+    if (!replaced) {
+        if (fprintf(o, "%s = %s\n", key, val) < 0) werr = 1;
+    }
+
+    if (ferror(o)) werr = 1;
+    if (fflush(o) != 0) werr = 1;
+    int fd = fileno(o);
+    if (fd >= 0 && fsync(fd) != 0) werr = 1;
+    if (fclose(o) != 0) werr = 1;
+
+    int rc = -1;
+    if (!werr && rename(tmp, IPCD_CONF_PATH) == 0) {
+        rc = 0;
+    } else {
+        unlink(tmp);            /* keep the existing good config on any failure */
+    }
+    pthread_mutex_unlock(&g_cfg_write_lock);
+    return rc;
+}
+
+/* Atomically replace the whole config with a raw buffer (web UI restore).
+ * Staged as ipcd.conf.tmp, fsync'd, then renamed — under the same lock as
+ * every other writer, so the live file is never truncated in place and a
+ * failed write keeps the previous good config. */
+int cfg_restore_raw(const char *data, size_t len)
+{
+    if (!data) return -1;
+
+    pthread_mutex_lock(&g_cfg_write_lock);
+
+    char tmp[sizeof(IPCD_CONF_PATH) + 8];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", IPCD_CONF_PATH);
+    FILE *o = fopen(tmp, "w");
+    if (!o) { pthread_mutex_unlock(&g_cfg_write_lock); return -1; }
+
+    int werr = (fwrite(data, 1, len, o) != len);
+    if (ferror(o)) werr = 1;
+    if (fflush(o) != 0) werr = 1;
+    int fd = fileno(o);
+    if (fd >= 0 && fsync(fd) != 0) werr = 1;
+    if (fclose(o) != 0) werr = 1;
+
+    int rc = -1;
+    if (!werr && rename(tmp, IPCD_CONF_PATH) == 0) rc = 0;
+    else unlink(tmp);
+
+    pthread_mutex_unlock(&g_cfg_write_lock);
     return rc;
 }
 

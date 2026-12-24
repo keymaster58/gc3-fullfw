@@ -227,6 +227,7 @@ int  ipcd_cfg_save(const struct capture_cfg *cfg);
 /* Render cfg as JSON for the GET /api/config endpoint. */
 size_t ipcd_cfg_to_json(const struct capture_cfg *cfg, char *out, size_t cap);
 int  cfg_set_key(const char *key, const char *val);
+int  cfg_restore_raw(const char *data, size_t len);
 
 /* ---------------------------------------------------------------- */
 /* RTSP server                                                      */
@@ -277,6 +278,10 @@ void         ir_set_peek_interval(unsigned seconds);
 void         ir_set_softps(int enable);
 void         ir_set_softps_confirm(int polls);
 void         ir_set_softps_hold(int seconds);
+unsigned     ir_get_peek_interval(void);
+int          ir_get_softps(void);
+int          ir_get_softps_confirm(void);
+int          ir_get_softps_hold(void);
 
 /* mask (mask.c) — privacy zones. */
 void         mask_apply(void);
