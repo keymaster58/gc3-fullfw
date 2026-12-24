@@ -193,8 +193,8 @@ ACCESS="$CARD/CAMERA-ACCESS-$ID.txt"
 { echo "GC3-FullFW: access data of this camera. Keep this file private."; echo
   echo "Serial / id:   $ID"
   echo "Wi-Fi MAC:     ${MAC:-unknown}"; echo
-  echo "Main stream:   rtsp://$RTSP_USER:$RTSP_PASSWORD@CAMERA-ADDRESS:554/main"
-  echo "Sub stream:    rtsp://$RTSP_USER:$RTSP_PASSWORD@CAMERA-ADDRESS:554/sub"
+  echo "Main stream:   rtsp://$RTSP_USER:$RTSP_PASSWORD@CAMERA-ADDRESS:8554/main"
+  echo "Sub stream:    rtsp://$RTSP_USER:$RTSP_PASSWORD@CAMERA-ADDRESS:8554/sub"
   echo "Web page:      http://CAMERA-ADDRESS/   (same user and password)"
   echo "ONVIF:         http://CAMERA-ADDRESS:80/onvif/device_service  (same user/password)"
   echo "SSH:           ssh root@CAMERA-ADDRESS   password: $ROOT_PASSWORD"; echo

@@ -11,6 +11,7 @@ The recurring theme: **a symptom at one layer almost always had its cause one
 layer down**, and the way to find it was to compare against stock rather than
 to reason about the symptom.
 
+- [GC3 / AV130: no Wi-Fi after flashing](#0-gc3--av130-no-wi-fi-after-flashing)
 - [Nothing runs at boot](#1-nothing-runs-at-boot--rcs-applet-not-found)
 - [Wi-Fi chip never enumerates](#2-wi-fi-chip-never-enumerates--io-mem-0x00000000)
 - [Kernel fault loading the Wi-Fi driver](#3-kernel-fault-in-wiphy_update_regulatory)
@@ -18,6 +19,35 @@ to reason about the symptom.
 - [The setup AP never comes up](#5-the-setup-ap-never-comes-up)
 - [Diagnostic command reference](#diagnostic-command-reference)
 - [Habits worth keeping](#habits-worth-keeping)
+
+---
+
+## 0. GC3 / AV130: no Wi-Fi after flashing
+
+**Symptom.** A freshly flashed **GC3 / AV130** boots GC3-FullFW (video, IR and
+motion work, the white LED keeps blinking) but never joins Wi-Fi — no `wlan0`,
+and `ipcd.log` loops on `association did not complete`.
+
+**Tell-tale** in the boot log / `dmesg`:
+
+```
+S40wifi: ak_hcd rc=2
+S40wifi: atbm rc=2
+atbm603x_x_usb: Unknown symbol usb_submit_urb (err 0)   # and other usb_* symbols
+```
+
+**Cause.** The AV130 kernel is modular: `usb-common.ko` and `usbcore.ko` are
+loaded modules, and on stock they live in the ROOTFS the installer replaces. If
+they are missing, the Anyka USB host (`ak_hcd`) and the Wi-Fi driver
+(`atbm603x_x_usb`) can't resolve the USB core symbols, so `wlan0` never appears.
+(The GC1/EV330 kernel has USB built in and is unaffected.)
+
+**Fix.** Use **v1.2.1 or newer** — those ship `usbcore.ko`/`usb-common.ko` under
+`/lib/modules/4.4.302-cip94/` and `S40wifi` loads them before `ak_hcd`. If a
+camera is already stuck on an older build (it still boots, just no network),
+recover over SD with the autoupdate: put a current `update.gc3fw` on the card
+root and power-cycle — it reflashes the ROOTFS and Wi-Fi comes up. A good boot
+shows `usbcore rc=0`, `ak_hcd rc=0`, `atbm rc=0` and `wlan0` present.
 
 ---
 
@@ -411,16 +441,19 @@ for i in 0 1 2 3 4 5 6 7; do dd if=/dev/mtd$i of=/mnt/mtd$i.bin bs=4096; done
 cat mtd0.bin mtd1.bin ... mtd7.bin > full.bin
 md5sum full.bin mtd*.bin > md5.txt; sync
 
-# verify partition boundaries
+# verify partition boundaries (offsets are GC1/EV330; GC3/AV130 in the comments)
 xxd -s 0x42000  -l 4 full.bin    # d00d feed  device tree
-xxd -s 0x4e000  -l 4 full.bin    # 2705 1956  uImage
-xxd -s 0x210000 -l 4 full.bin    # 6873 7173  squashfs
-xxd -s 0x40c000 -l 4 full.bin    # 6873 7173  squashfs
+xxd -s 0x4e000  -l 4 full.bin    # 2705 1956  uImage    (GC3: 0x052000)
+xxd -s 0x210000 -l 4 full.bin    # 6873 7173  squashfs  (GC3: 0x214000)
+xxd -s 0x40c000 -l 4 full.bin    # 6873 7173  squashfs  (GC3: 0x410000)
 
 # compare regions that should not have changed
-cmp -n 319488 full.bin new.bin                # 0x0-0x4e000, boot area
-cmp -i 3833856 -n 409600 full.bin new.bin     # CONFIG
+cmp -n 319488 full.bin new.bin                # 0x0-0x4e000 boot area (GC3: 335872 = 0x52000)
+cmp -i 3833856 -n 409600 full.bin new.bin     # CONFIG (GC3: -i 3850240 = 0x3ac000)
 ```
+
+> Offsets above are **GC1 / EV330**; a GC3 / AV130 dump uses the GC3 values in
+> the comments (full table in [03-flashing-and-recovery.md](03-flashing-and-recovery.md)).
 
 Prefer `cmp -i/-n` on specific regions over parsing `cmp -l` output — the
 latter needs `gawk --non-decimal-data` for hex offsets and silently reports

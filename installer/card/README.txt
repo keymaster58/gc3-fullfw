@@ -36,8 +36,8 @@ HOW IT WORKS (no vendor blob ever leaves the camera)
 BEFORE YOU START  --  the camera must be on STOCK firmware
 ---------------------------------------------------------------------------
   The factory "wifitest" hook only exists in the stock firmware. If your
-  camera is currently running GC3-FullFW/CFW, restore the original 8 MB flash
-  dump first (U-Boot / programmer), then do this.
+  camera already runs GC3-FullFW/CFW, go back to stock first (see REVERT),
+  then do this.
 
 ---------------------------------------------------------------------------
 PREPARE THE CARD
@@ -58,14 +58,18 @@ INSTALL
   1. Power the camera OFF, insert the prepared card.
   2. Power ON. The stock firmware detects /wifitest and runs the installer.
      LED: the stock firmware only blinks RED, so any WHITE means our installer
-     is running. White slow blink = preparing; red/white fast alternating =
-     writing the flash (DO NOT unplug); white steady = success; white fast
-     strobe = stopped (see RESULT.txt). Plain red blinking with no white = still
-     the stock firmware, installer has not started.
+     is running. White SLOW blink = preparing. FAST blinking (white, or
+     red/white) = WRITING THE FLASH, do not unplug (~30 s). The flash tool
+     drives the LEDs during the write, so this fast blink looks a lot like the
+     "stopped" strobe -- do NOT judge it by the LED. The reliable sign of
+     success is that the camera REBOOTS into GC3-FullFW afterwards. If it never
+     reboots and just sits there, the install stopped: pull the card and read
+     RESULT.txt / install.log. Plain red with no white = still stock, installer
+     never started.
   3. After it reboots it is running GC3-FullFW. Remove the card. The camera joins
      the Wi-Fi from settings.txt; find "gc3" in your router, then:
        - Web:   http://CAMERA-ADDRESS/
-       - RTSP:  rtsp://USER:PASS@CAMERA-ADDRESS:554/main   (and /sub)
+       - RTSP:  rtsp://USER:PASS@CAMERA-ADDRESS:8554/main   (and /sub)
        - ONVIF: http://CAMERA-ADDRESS/onvif/device_service
        - SSH:   ssh root@CAMERA-ADDRESS
      All of these (except SSH) use RTSP_USER / RTSP_PASSWORD.
@@ -82,11 +86,16 @@ settings.txt extras
                             not the ones this build was tested against.
 
 ---------------------------------------------------------------------------
-REVERT
+REVERT  (back to stock)
 ---------------------------------------------------------------------------
-  Restore your original 8 MB stock dump (U-Boot / programmer). The APP
-  partition was never changed; only KERNEL, ROOTFS and a few files in CONFIG
-  were. The pre-flash KERNEL/ROOTFS/APP images are in /wifitest/backup-<id>/.
+  Your camera's own stock KERNEL, ROOTFS and APP were saved to
+  /wifitest/backup-<id>/ before flashing. Restore only what changed:
+    - GC3 / AV130: only ROOTFS (mtd5) was written -- put the stock ROOTFS back
+      (kernel + APP are already stock). Easiest is the SD autoupdate with a
+      stock-ROOTFS update.gc3fw; or the U-Boot SD method with root.sqsh4 only.
+    - GC1 / EV330: KERNEL + ROOTFS were written -- restore both via U-Boot SD.
+  APP (mtd7) was never changed on either board. Only ever use THIS camera's own
+  backup. Full steps: docs/03-flashing-and-recovery.md.
 
 FILES ON THIS CARD
   wifi_test.sh   entry point the stock hook calls

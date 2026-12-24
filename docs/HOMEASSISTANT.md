@@ -38,7 +38,7 @@ topic you set.
 
 Add the camera through Home Assistant's **ONVIF** integration (or as a generic
 camera via RTSP). You get the live stream and motion events (ONVIF Profile S).
-Streams: `rtsp://USER:PASS@CAMERA:554/main` and `/sub`; a still is at
+Streams: `rtsp://USER:PASS@CAMERA:8554/main` and `/sub`; a still is at
 `http://CAMERA/snapshot.jpg`. The login is the same user/password as the web UI.
 
 ## Tips

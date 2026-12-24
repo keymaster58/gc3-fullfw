@@ -1,15 +1,23 @@
 # Installing GC3-FullFW (first time, from stock firmware)
 
-This converts a **stock** GNCC GC3 to GC3-FullFW over the stock firmware's
-factory `wifitest` hook. It is copyright-clean: the card carries only free
-software; the Anyka vendor libraries/modules are read from your own camera's
-flash during the install and are never redistributed.
+This converts a **stock** GNCC GC1 or GC3 to GC3-FullFW over the stock
+firmware's factory `wifitest` hook. It is copyright-clean: the card carries only
+free software; the Anyka vendor libraries/modules are read from your own
+camera's flash during the install and are never redistributed.
+
+One card serves both cameras. The installer detects the hardware and installs
+the right way for each — you don't need to know which board is inside:
+
+- **GC1 / AK3918EV330** — flashes KERNEL **and** ROOTFS.
+- **GC3 / AK3918AV130** — flashes **ROOTFS only** and keeps the camera's own
+  stock kernel (its 4.4 kernel already boots our rootfs). The shipped kernel is
+  never written to a GC3.
 
 ## You need
 
-- A GNCC GC3 (Anyka AK3918EV330, SC2331) **on its stock firmware**. If it
-  already runs GC3-FullFW, this is the wrong guide — use
-  [UPDATE.md](UPDATE.md) instead.
+- A GNCC **GC1 or GC3** **on its stock firmware** (check the FCC ID on the
+  label — see [06-supported-cameras.md](06-supported-cameras.md)). If it already
+  runs GC3-FullFW, this is the wrong guide — use [UPDATE.md](UPDATE.md) instead.
 - A microSD card (FAT32).
 - `gc3-fullfw-installer.zip` from the [latest release](../../releases).
 
@@ -38,17 +46,25 @@ flash during the install and are never redistributed.
 1. Power the camera **off**, insert the card.
 2. Power **on**. The stock firmware runs the installer automatically.
 3. Watch the LED. The stock firmware only ever blinks **red**, so any **white**
-   means our installer is in control — you can always tell the two apart:
+   means our installer is in control:
    - **white, slow blink** — installer working (checks, backup, config); camera not yet changed.
-   - **red/white, fast alternating** — writing the flash; **do not cut power**.
-   - **white, steady** — success; the camera reboots into GC3-FullFW (~1–2 min).
-   - **white, fast strobe** — stopped, nothing changed; see `RESULT.txt`.
+   - **fast blinking (white / red-white)** — **writing the flash; do not cut power.**
+     The flash tool drives the LEDs itself during the write, so this looks fast
+     and strobe-like and can resemble the error pattern below — **don't judge it
+     by the LED.** The write takes up to ~30 s.
+   - **white, steady, then the camera reboots** (~1–2 min) — **success.**
    - **plain red blinking, no white** — still the stock firmware (e.g. not
-     connected); the installer has not taken over.
+     connected); the installer never took over.
+
+   Because the "writing" and "error" blink look alike, the reliable signal is
+   what happens **after**: a **reboot into GC3-FullFW means success**. If instead
+   the camera just sits there and never reboots, the install stopped — pull the
+   card and read **`RESULT.txt`** / **`install.log`** on it (a success leaves
+   `install.log` ending in `install complete; rebooting` and writes no `FAIL:`).
 4. After it reboots, remove the card. Find the camera on your network (it joins
    the Wi-Fi from `settings.txt`; look for `gc3` in your router) and open it:
    - Web: `http://CAMERA-ADDRESS/`
-   - RTSP: `rtsp://USER:PASS@CAMERA-ADDRESS:554/main` (and `/sub`)
+   - RTSP: `rtsp://USER:PASS@CAMERA-ADDRESS:8554/main` (and `/sub`)
    - ONVIF: `http://CAMERA-ADDRESS/onvif/device_service`
    - SSH: `ssh root@CAMERA-ADDRESS`
 
@@ -56,10 +72,18 @@ flash during the install and are never redistributed.
 
 ## What it changes
 
-Flashes only **KERNEL** (mtd4) and the free **ROOTFS** (mtd5). The stock **APP**
-partition (mtd7) is left in place — it keeps serving Anyka's vendor libraries at
-runtime. Two vendor files from the stock ROOTFS (`cfg80211.ko`, the SC2331 ISP
-tuning) are copied into **CONFIG** (mtd6). Your Wi-Fi/login live in CONFIG too.
+Depends on the board (auto-detected):
+
+- **GC1 / EV330** — flashes **KERNEL** (mtd4) and the free **ROOTFS** (mtd5).
+- **GC3 / AV130** — flashes **ROOTFS** (mtd5) only; the stock **KERNEL** (mtd4)
+  is kept.
+
+On **both**, the stock **APP** partition (mtd7) is left in place — it keeps
+serving Anyka's vendor libraries and kernel modules at runtime. The vendor files
+that live in the stock ROOTFS and are needed after it is replaced — `cfg80211.ko`
+and the proprietary ISP tuning for your sensor (`isp_sc2331…` on GC1,
+`isp_gc20c3…` on GC3) — are copied into **CONFIG** (mtd6) during the install, so
+nothing proprietary is shipped in the image. Your Wi-Fi/login live in CONFIG too.
 
 ## Safety net
 
@@ -69,11 +93,22 @@ tuning) are copied into **CONFIG** (mtd6). Your Wi-Fi/login live in CONFIG too.
   `wifitest/backup-<id>/` on the card.
 - `install.log` on the card has the full log.
 
-## Recovery
+## Going back to stock
 
-Restore the original 8 MB stock dump (U-Boot / programmer). The APP partition
-was never changed; the pre-flash KERNEL/ROOTFS/APP images are in
-`wifitest/backup-<id>/`. See [03-flashing-and-recovery.md](03-flashing-and-recovery.md).
+The installer saved your camera's own stock **KERNEL**, **ROOTFS** and **APP**
+to `wifitest/backup-<id>/` on the card before flashing. You only need to put
+back what was actually changed:
+
+- **GC3 / AV130** — only **ROOTFS** (mtd5) was written. Flashing the stock
+  `backup-<id>/rootfs.bin` back (the kernel and APP are already stock) returns
+  the camera to factory. The easiest way is the SD **autoupdate** with a
+  stock-ROOTFS `update.gc3fw` package (no reset button, no PC) — see
+  [03-flashing-and-recovery.md](03-flashing-and-recovery.md).
+- **GC1 / EV330** — **KERNEL** and **ROOTFS** were written; restore both from
+  the backup via the U-Boot SD method.
+
+Full details, both methods, and the board-specific flash offsets are in
+[03-flashing-and-recovery.md](03-flashing-and-recovery.md).
 
 ## First-boot setup AP
 

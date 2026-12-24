@@ -15,6 +15,25 @@ anything.
 U-Boot is never written by any of this, which is what keeps the first route
 available no matter how badly a build goes.
 
+### Flash offsets differ by board
+
+The two supported boards do **not** have the same partition layout — the GC3
+has an extra DTB partition that shifts everything after it. Use the right column
+for the raw/U-Boot/programmer methods below. (The U-Boot SD method writes by
+partition *name*, so it is offset-independent; the offsets matter for the SPI
+programmer and for `xxd`/`dd` on a dump.)
+
+| Partition | GC1 / EV330 offset | GC3 / AV130 offset | Size |
+| --- | --- | --- | --- |
+| DTB | `0x42000` (48K) | `0x42000` (64K) | — |
+| KERNEL (mtd4) | `0x04e000` | `0x052000` | 1800K |
+| ROOTFS (mtd5) | `0x210000` | `0x214000` | 1632K (1671168) |
+| CONFIG (mtd6) | `0x3a8000` | `0x3ac000` | 400K (409600) |
+| APP (mtd7) | `0x40c000` (4048K) | `0x410000` (4032K) | — |
+
+Read your camera's own layout with `cat /proc/cmdline` (the `mtdparts=`
+argument) or `cat /proc/mtd` — never assume.
+
 ---
 
 ## Before the first flash
@@ -150,6 +169,31 @@ the button.
 
 ## Recovery
 
+### Going back to stock
+
+Restore only what the install actually changed (see "What it changes" in
+[INSTALL.md](INSTALL.md)):
+
+- **GC3 / AV130** — only **ROOTFS** (mtd5) was written; the stock KERNEL and APP
+  are still in place. So putting the stock ROOTFS back returns it to factory.
+  Two easy ways, no programmer and no open case:
+  - **Autoupdate (simplest, camera still boots GC3-FullFW):** wrap the stock
+    `mtd5` into a ROOTFS `update.gc3fw` and let the camera flash itself —
+    `installer/make-update-package.sh backup-<id>/rootfs.bin rootfs stock-restore update.gc3fw`
+    (tag it `BOARD=av130`), put it on the card root, power on. It flashes mtd5,
+    verifies, and reboots into stock.
+  - **U-Boot SD:** a card with `root.sqsh4` = your stock `mtd5`, plus a
+    `test_file`, and the reset-button method below. You do **not** need `uImage`
+    or `usr.sqsh4` — those partitions are already stock.
+- **GC1 / EV330** — **KERNEL** and **ROOTFS** were written; restore both
+  (`uImage` = stock mtd4, `root.sqsh4` = stock mtd5) by the U-Boot SD method.
+  APP was not touched, so `usr.sqsh4` is optional.
+
+Your camera's own stock partitions are in `wifitest/backup-<id>/` on the install
+card (and in your full dump). Flashing the wrong board's images — e.g. a GC1
+`uImage` onto a GC3 — can leave it unbootable, so only ever use **that camera's
+own** backup.
+
 ### The camera boots but misbehaves
 
 Use either route above with a known-good image. If the firmware boots far
@@ -193,11 +237,21 @@ put() {   # put <image> <offset> <partition size>
     dd of=firmware_new.bin bs=1 seek=$(($2)) conv=notrunc status=none
   dd if=$1 of=firmware_new.bin bs=4096 seek=$(($2/4096)) conv=notrunc status=none
 }
+# offsets/sizes below are GC1 / EV330; for GC3 / AV130 use:
+#   put uImage          0x052000 1843200
+#   put rootfs.squashfs 0x214000 1671168
+#   put app.squashfs    0x410000 4128768
 put uImage          0x04e000 1843200
 put rootfs.squashfs 0x210000 1671168
 put app.squashfs    0x40c000 4145152
 stat -c%s firmware_new.bin        # must still be 8388608
 ```
+
+> The `put` offsets, the `cmp` boot-area length, and the `layout.txt` ranges
+> below are all **GC1 / EV330** values. On a **GC3 / AV130** substitute the GC3
+> offsets from the table near the top of this page (boot area is `0x0`–`0x52000`,
+> and the `layout.txt` ranges shift accordingly). Always flash a GC3 only from a
+> GC3's own dump.
 
 Each partition is filled with erased-flash bytes before its image is written,
 so no remnants of the previous contents survive.
