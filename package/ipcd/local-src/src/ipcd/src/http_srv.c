@@ -274,6 +274,19 @@ static int hexv(int c) {
  * stopping at the output cap. The limit is the decoded output size, so a value
  * whose *encoded* form is long (lots of %XX / UTF-8) is no longer clipped by a
  * fixed pre-decode buffer. */
+/* Per-request accumulator so a config endpoint can report a persistence
+ * failure instead of answering {"ok":true} after a cfg_set_key() that failed
+ * (e.g. a full CONFIG partition). Thread-local: each connection runs on its own
+ * thread, so concurrent requests don't clobber each other's flag. Reset it at
+ * the start of a handler, then use cfg_put() in place of cfg_set_key(). */
+static __thread int g_save_err;
+static int cfg_put(const char *key, const char *val)
+{
+    int rc = cfg_set_key(key, val);
+    if (rc != 0) g_save_err = 1;
+    return rc;
+}
+
 static void urldecode_n(const char *in, size_t inlen, char *out, size_t cap)
 {
     size_t o = 0;
@@ -814,19 +827,20 @@ static void handle_conn(int fd)
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/image")) {
+        g_save_err = 0;   /* BUG-017: track config-save failures */
         const char *body = buf + header_len;
         char v[16];
         if (form_get(body, "brightness", v, sizeof(v)) == 0 && v[0]) {
-            isp_ctl_set_brightness(atoi(v)); cfg_set_key("img_brightness", v);
+            isp_ctl_set_brightness(atoi(v)); cfg_put("img_brightness", v);
         }
         if (form_get(body, "contrast", v, sizeof(v)) == 0 && v[0]) {
-            isp_ctl_set_contrast(atoi(v)); cfg_set_key("img_contrast", v);
+            isp_ctl_set_contrast(atoi(v)); cfg_put("img_contrast", v);
         }
         if (form_get(body, "flip", v, sizeof(v)) == 0 && v[0]) {
-            isp_ctl_set_flip(atoi(v)); cfg_set_key("img_flip", v);
+            isp_ctl_set_flip(atoi(v)); cfg_put("img_flip", v);
         }
         isp_ctl_apply();
-        send_json(fd, "{\"ok\":true}");
+        if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/mask")) {
         char json[512];
@@ -834,14 +848,15 @@ static void handle_conn(int fd)
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/mask")) {
+        g_save_err = 0;   /* BUG-017: track config-save failures */
         const char *body = buf + header_len;
         char zones[256] = "";
         form_get(body, "zones", zones, sizeof(zones));   /* empty = clear all */
         mask_set_from_list(zones);
         char csv[256];
         mask_to_csv(csv, sizeof(csv));
-        cfg_set_key("mask", csv[0] ? csv : "");
-        send_json(fd, "{\"ok\":true}");
+        cfg_put("mask", csv[0] ? csv : "");
+        if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/motion")) {
         char json[1024];
@@ -862,54 +877,55 @@ static void handle_conn(int fd)
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/motion")) {
+        g_save_err = 0;   /* BUG-017: track config-save failures */
         const char *body = buf + header_len;
         char v[208];
         if (form_get(body, "threshold", v, sizeof(v)) == 0 && v[0]) {
-            motion_set_threshold(atoi(v)); cfg_set_key("md_threshold", v);
+            motion_set_threshold(atoi(v)); cfg_put("md_threshold", v);
         }
         if (form_get(body, "cell_thr", v, sizeof(v)) == 0 && v[0]) {
-            motion_set_cell_thr(atoi(v)); cfg_set_key("md_cell_thr", v);
+            motion_set_cell_thr(atoi(v)); cfg_put("md_cell_thr", v);
         }
         if (form_get(body, "name", v, sizeof(v)) == 0) {
-            motion_cfg_name(v); cfg_set_key("mo_name", v);
+            motion_cfg_name(v); cfg_put("mo_name", v);
         }
         if (form_get(body, "webhook", v, sizeof(v)) == 0) {
-            motion_cfg_webhook(v); cfg_set_key("mo_webhook", v);
+            motion_cfg_webhook(v); cfg_put("mo_webhook", v);
         }
         if (form_get(body, "mqtt_en", v, sizeof(v)) == 0 && v[0]) {
-            motion_cfg_mqtt_en(atoi(v)); cfg_set_key("mo_mqtt_en", v);
+            motion_cfg_mqtt_en(atoi(v)); cfg_put("mo_mqtt_en", v);
         }
         if (form_get(body, "mqtt_host", v, sizeof(v)) == 0) {
-            motion_cfg_mqtt_host(v); cfg_set_key("mo_mqtt_host", v);
+            motion_cfg_mqtt_host(v); cfg_put("mo_mqtt_host", v);
         }
         if (form_get(body, "mqtt_port", v, sizeof(v)) == 0 && v[0]) {
-            motion_cfg_mqtt_port(atoi(v)); cfg_set_key("mo_mqtt_port", v);
+            motion_cfg_mqtt_port(atoi(v)); cfg_put("mo_mqtt_port", v);
         }
         if (form_get(body, "mqtt_user", v, sizeof(v)) == 0) {
-            motion_cfg_mqtt_user(v); cfg_set_key("mo_mqtt_user", v);
+            motion_cfg_mqtt_user(v); cfg_put("mo_mqtt_user", v);
         }
         if (form_get(body, "mqtt_pass", v, sizeof(v)) == 0 && v[0]) {
-            motion_cfg_mqtt_pass(v); cfg_set_key("mo_mqtt_pass", v);
+            motion_cfg_mqtt_pass(v); cfg_put("mo_mqtt_pass", v);
         }
         if (form_get(body, "mqtt_topic", v, sizeof(v)) == 0) {
-            motion_cfg_mqtt_topic(v); cfg_set_key("mo_mqtt_topic", v);
+            motion_cfg_mqtt_topic(v); cfg_put("mo_mqtt_topic", v);
         }
         if (form_get(body, "snap", v, sizeof(v)) == 0 && v[0]) {
-            motion_cfg_snap(atoi(v)); cfg_set_key("mo_snap", v);
+            motion_cfg_snap(atoi(v)); cfg_put("mo_snap", v);
         }
         if (form_get(body, "zones", v, sizeof(v)) == 0) {
-            motion_zones_set(v); cfg_set_key("md_zones", v);
+            motion_zones_set(v); cfg_put("md_zones", v);
         }
         if (form_get(body, "sound_en", v, sizeof(v)) == 0 && v[0]) {
-            motion_cfg_sound_en(atoi(v)); cfg_set_key("mo_sound_en", v);
+            motion_cfg_sound_en(atoi(v)); cfg_put("mo_sound_en", v);
         }
         if (form_get(body, "sound_lang", v, sizeof(v)) == 0 && v[0]) {
-            motion_cfg_sound_lang(v); cfg_set_key("mo_sound_lang", v);
+            motion_cfg_sound_lang(v); cfg_put("mo_sound_lang", v);
         }
         if (form_get(body, "armed", v, sizeof(v)) == 0 && v[0]) {
-            motion_set_armed(atoi(v)); cfg_set_key("md_armed", v);
+            motion_set_armed(atoi(v)); cfg_put("md_armed", v);
         }
-        send_json(fd, "{\"ok\":true}");
+        if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/osd")) {
         char json[640];
@@ -927,45 +943,46 @@ static void handle_conn(int fd)
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/osd")) {
+        g_save_err = 0;   /* BUG-017: track config-save failures */
         const char *body = buf + header_len;
         char v[208];
         if (form_get(body, "enable", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_enable(atoi(v)); cfg_set_key("osd_enable", v);
+            osd_cfg_enable(atoi(v)); cfg_put("osd_enable", v);
         }
         if (form_get(body, "time_enable", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_time_enable(atoi(v)); cfg_set_key("osd_time_enable", v);
+            osd_cfg_time_enable(atoi(v)); cfg_put("osd_time_enable", v);
         }
         if (form_get(body, "name_enable", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_name_enable(atoi(v)); cfg_set_key("osd_name_enable", v);
+            osd_cfg_name_enable(atoi(v)); cfg_put("osd_name_enable", v);
         }
         if (form_get(body, "name", v, sizeof(v)) == 0) {
-            osd_cfg_name(v); cfg_set_key("osd_name", v);
+            osd_cfg_name(v); cfg_put("osd_name", v);
         }
         if (form_get(body, "name_top", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_name_top(atoi(v)); cfg_set_key("osd_name_top", v);
+            osd_cfg_name_top(atoi(v)); cfg_put("osd_name_top", v);
         }
         if (form_get(body, "format", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_format(v); cfg_set_key("osd_format", v);
+            osd_cfg_format(v); cfg_put("osd_format", v);
         }
         if (form_get(body, "x", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_x(atoi(v)); cfg_set_key("osd_x", v);
+            osd_cfg_x(atoi(v)); cfg_put("osd_x", v);
         }
         if (form_get(body, "y", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_y(atoi(v)); cfg_set_key("osd_y", v);
+            osd_cfg_y(atoi(v)); cfg_put("osd_y", v);
         }
         if (form_get(body, "size", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_size(atoi(v)); cfg_set_key("osd_size", v);
+            osd_cfg_size(atoi(v)); cfg_put("osd_size", v);
         }
         if (form_get(body, "fg", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_fg(atoi(v)); cfg_set_key("osd_fg", v);
+            osd_cfg_fg(atoi(v)); cfg_put("osd_fg", v);
         }
         if (form_get(body, "outline", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_outline(atoi(v)); cfg_set_key("osd_outline", v);
+            osd_cfg_outline(atoi(v)); cfg_put("osd_outline", v);
         }
         if (form_get(body, "tz", v, sizeof(v)) == 0 && v[0]) {
-            osd_cfg_tz(v); cfg_set_key("osd_tz", v);
+            osd_cfg_tz(v); cfg_put("osd_tz", v);
         }
-        send_json(fd, "{\"ok\":true}");
+        if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_post && !strcmp(path, "/api/reboot")) {
         send_json(fd, "{\"ok\":true,\"msg\":\"rebooting\"}");
