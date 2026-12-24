@@ -1,6 +1,25 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.2.2-gc3-fullfw (ipcd `1.1-gc3-fullfw`)
+**Version:** 1.2.3-gc3-fullfw (ipcd `1.1-gc3-fullfw`)
+
+## Fixes in 1.2.3 — source-audit hardening
+
+An external static analysis of ipcd was independently verified against the
+source; confirmed issues fixed (no feature or API changes):
+
+- **Config persistence:** a full config rewrite no longer drops the privacy
+  mask, image controls, IR soft-photosensor settings or `rtsp_udp` (saving e.g.
+  credentials used to wipe them); all config writers share one lock; write
+  errors keep the previous good file; `cfg_set_key` streams (no out-of-bounds
+  read, no silent truncation); web-UI restore is atomic (tmp+fsync+rename).
+- **HTTP:** concurrent-connection cap with 503; send timeout; MJPEG streams
+  detect a vanished client and give up when no frames flow; removed an inline
+  capture-restart that could overflow the connection thread's stack; corrected
+  503 Content-Length; Content-Length parsing rejects negative/garbage values;
+  config endpoints report a persist failure instead of a false `{"ok":true}`.
+- **MQTT / motion:** client-id includes the MAC (two cameras no longer collide);
+  CONNACK and PUBLISH results are checked; notifications are delivered in order
+  by a single worker, so the retained motion state can't get stuck wrong.
 
 ## Fix in 1.2.2 — copyright hygiene
 
