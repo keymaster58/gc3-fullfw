@@ -596,6 +596,7 @@ void motion_set_armed(int v);
 int  motion_get_armed(void);
 int  motion_get_state(void);
 int  motion_get_level(void);
+int  motion_get_level_peak(void);   /* peak since last read (for the HA sensor) */
 void motion_set_cell_thr(int t);
 int  motion_get_cell_thr(void);
 void motion_zones_set(const char *s);

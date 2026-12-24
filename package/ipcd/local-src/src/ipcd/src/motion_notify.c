@@ -482,7 +482,7 @@ static void sub_publish_sensors(int fd, const char *base)
 {
     char t[180], v[32];
     snprintf(t, sizeof(t), "%s/motion_level/state", base);
-    snprintf(v, sizeof(v), "%d", motion_get_level());
+    snprintf(v, sizeof(v), "%d", motion_get_level_peak());
     mqtt_pub(fd, t, v, 0);
     snprintf(t, sizeof(t), "%s/wifi_rssi/state", base);
     snprintf(v, sizeof(v), "%d", get_wifi_rssi());
@@ -672,6 +672,10 @@ static void *mqtt_sub_thread(void *arg)
                 if (errno == EAGAIN || errno == EWOULDBLOCK) {
                     unsigned char ping[2] = { 0xC0, 0x00 };
                     if (write_all(fd, ping, 2)) { alive = 0; break; }
+                    /* Re-publish retained states too, so a value changed from
+                     * the web UI (e.g. md_threshold) propagates to HA within a
+                     * heartbeat instead of only on reconnect. */
+                    sub_publish_states(fd, topic);
                     sub_publish_sensors(fd, topic);   /* heartbeat */
                     continue;
                 }

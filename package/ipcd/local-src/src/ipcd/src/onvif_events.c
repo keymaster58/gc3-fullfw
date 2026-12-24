@@ -313,6 +313,18 @@ int motion_get_state(void)
 static unsigned long g_md_level;
 int motion_get_level(void) { return (int)g_md_level; }
 
+/* Peak level since the last read, for the MQTT/HA sensor: motion is brief and
+ * the HA heartbeat samples only every ~30 s, so an instantaneous read almost
+ * always catches the resting 0. Reporting the peak over the interval makes the
+ * sensor reflect recent activity instead. Read-and-reset. */
+static unsigned long g_md_level_peak;
+int motion_get_level_peak(void)
+{
+    unsigned long p = g_md_level_peak;
+    g_md_level_peak = 0;
+    return (int)p;
+}
+
 /* "Armed" flag: when 0, detection keeps running (state + live level still
  * update) but no ACTIONS fire — no ONVIF events, webhook, MQTT state,
  * snapshot or voice. Toggleable from the web UI and over MQTT. */
@@ -419,6 +431,7 @@ static void *motion_thread(void *arg)
         }
         unsigned long level = md_compute_level(stat);
         g_md_level = level;
+        if (level > g_md_level_peak) g_md_level_peak = level;   /* for the HA sensor */
         int thr = g_md_threshold;
 
         if (level > (unsigned long)thr) {
