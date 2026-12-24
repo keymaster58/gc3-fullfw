@@ -435,10 +435,24 @@ int auth_parse_kv(const char *src, const char *key,
 /* ---------------------------------------------------------------- */
 #define NONCE_TTL_SECS  600
 
+/* Nonce timestamp source. MUST be immune to wall-clock jumps: cameras
+ * with no NTP/RTC (the GC3 has no NTP) can move CLOCK_REALTIME backwards
+ * or forwards between a challenge and its response, which made
+ * verify_nonce reject a correct password ("clock went backwards" /
+ * "expired"). CLOCK_MONOTONIC only ever moves forward and is unaffected
+ * by NTP/RTC. The per-boot nonce secret already scopes nonces to one
+ * boot, so a monotonic clock that resets on reboot is exactly right. */
+static uint32_t nonce_secs(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)ts.tv_sec;
+}
+
 static void make_nonce(char hex_out[33])
 {
     uint8_t raw[16];
-    uint32_t now = (uint32_t)time(NULL);
+    uint32_t now = nonce_secs();
     raw[0] = (uint8_t)(now >> 24); raw[1] = (uint8_t)(now >> 16);
     raw[2] = (uint8_t)(now >>  8); raw[3] = (uint8_t)(now);
 
@@ -497,9 +511,16 @@ static int verify_nonce(const char *nonce_hex)
     /* TTL check */
     uint32_t ts = ((uint32_t)raw[0] << 24) | ((uint32_t)raw[1] << 16) |
                   ((uint32_t)raw[2] <<  8) |  (uint32_t)raw[3];
-    uint32_t now = (uint32_t)time(NULL);
-    if (now < ts) return 0;                  /* clock went backwards */
-    if (now - ts > NONCE_TTL_SECS) return 0; /* expired */
+    uint32_t now = nonce_secs();             /* monotonic, see nonce_secs() */
+    if (now < ts) {
+        fprintf(stderr, "[auth] nonce reject: now(%u) < ts(%u)\n", now, ts);
+        return 0;                            /* clock went backwards */
+    }
+    if (now - ts > NONCE_TTL_SECS) {
+        fprintf(stderr, "[auth] nonce reject: age %us > TTL %us\n",
+                now - ts, (unsigned)NONCE_TTL_SECS);
+        return 0;                            /* expired */
+    }
     return 1;
 }
 
@@ -579,7 +600,8 @@ static auth_result_t verify_digest(const char *authz,
      */
     if (!authz_uri[0]) return AUTH_NEEDED;
 
-    if (uri && strcmp(authz_uri, uri) != 0) return AUTH_FAIL;
+    if (uri && strcmp(authz_uri, uri) != 0)
+        return AUTH_FAIL;
 
     if (!verify_nonce(nonce)) return AUTH_FAIL;
 
@@ -615,7 +637,8 @@ static auth_result_t verify_digest(const char *authz,
     /* Constant-time-ish compare on lowercased hex. We use strcasecmp
      * because some clients send uppercase hex; not constant-time but
      * MD5 isn't security-critical here anyway. */
-    if (strcasecmp(expected, response) != 0) return AUTH_FAIL;
+    if (strcasecmp(expected, response) != 0)
+        return AUTH_FAIL;
     return AUTH_OK;
 }
 

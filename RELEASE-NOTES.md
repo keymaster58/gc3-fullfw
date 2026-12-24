@@ -1,7 +1,63 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.1-gc3-fullfw (ipcd `1.1-gc3-fullfw`)
-**Target:** GNCC GC3 / Anyka AK3918EV330 (ANYKAH3B board, SmartSens SC2331)
+**Version:** 1.2.2-gc3-fullfw (ipcd `1.1-gc3-fullfw`)
+
+## Fix in 1.2.2 — copyright hygiene
+
+- **No proprietary Anyka content ships in the ROOTFS.** The EV330 ISP tuning
+  (`isp_sc2331_*.conf`) is no longer bundled in `root.sqsh4`; like the GC3
+  tuning it is extracted from the camera's own flash into CONFIG at install and
+  loaded from there. The published image now contains only free software: our
+  own code, BusyBox/Dropbear, the uClibc runtime, and the two mainline Linux
+  USB modules (`usbcore`/`usb-common`, GPLv2). A `/etc/licenses.txt` documents
+  this. Vendor `.so`/`.ko` and the ISP tuning stay on the camera and are read
+  at runtime, never redistributed. (Cameras flashed with 1.2.x still carry a
+  harmless unused copy of the EV330 tuning; updating them to 1.2.2 removes it.)
+
+## Fix in 1.2.1
+
+- **GC3 Wi-Fi after flashing.** The AV130 kernel is modular; its `usbcore` and
+  `usb-common` (stock GPL Linux modules) lived on the stock ROOTFS that the
+  install replaces, so after flashing the Wi-Fi driver could not resolve its
+  USB symbols and `wlan0` never appeared. Those two modules are now shipped in
+  the ROOTFS under `/lib/modules/4.4.302-cip94/` (vermagic matches the kept
+  stock kernel) and `S40wifi` loads them by path before the Anyka USB host and
+  Wi-Fi drivers. GC1/EV330 is unaffected (USB is built into its kernel; the
+  path does not exist there and it falls back to modprobe as before).
+
+**Targets:**
+- GC1 / Anyka **AK3918EV330** (ANYKAH3B board, SmartSens SC2331) — unchanged
+- GC3 / Anyka **AK3918AV130** (GalaxyCore gc20c3) — **new in 1.2**
+
+## Changes in 1.2
+
+- **Second board supported (AK3918AV130 / "GC3").** One installer card now
+  serves both boards: it detects the SoC+sensor and, on an AV130, flashes the
+  ROOTFS only while keeping the camera's own stock 4.4 kernel and APP
+  partition (which already boot a squashfs rootfs). The EV330 kernel is never
+  written to an AV130 (cross-flash guard). EV330 installs are unchanged.
+- **One ROOTFS, both boards.** `root.sqsh4` ships both encoder builds
+  (`/bin/ipcd` for EV330, `/bin/ipcd.av130` for AV130); the init scripts detect
+  the board at boot and start the right one. So `update.gc3fw` (target=rootfs)
+  is board-neutral (`board=any`); KERNEL/full packages are tagged `board=ev330`
+  and refused on an AV130.
+- **AV130 video pipeline** brought up entirely from the stock binary (no
+  guessing): stock "no pre-created DMA pool" memory model (`--no-mem-pool`,
+  auto-selected on AV130), `ak_venc_open_ex` + excfg so the VI→VENC bind
+  registers the channel, 16-byte bind attributes, and an IDR request after
+  activation so the encoder emits the first frame. RTSP (main+sub), WebUI JPEG
+  preview and ONVIF snapshot all work.
+- **Clock-independent auth (both boards).** RTSP Digest now uses a monotonic
+  nonce, and the ONVIF WS-Security timestamp window is skipped until the clock
+  is NTP-synced — these cameras have no RTC, so a wrong wall-clock no longer
+  blocks ONVIF (the SHA1 digest is still verified). Set `NTP_SERVER=` in
+  `settings.txt` for a correct clock.
+- **AV130 sensor/Wi-Fi bring-up** folded into the boot scripts: the
+  `ak_venc_adapter` + `ak_venc_bridge` modules and the `usb-common`/`usbcore`
+  modprobes the AV130 needs are loaded only when that board is present
+  (no-ops on EV330).
+- **RTSP latency is now tunable** (`--preroll-ms` / `RTSP_PREROLL_MS`), default
+  1500 (unchanged behaviour); lower values trade jitter-buffer for latency.
 
 ## Changes in 1.1
 

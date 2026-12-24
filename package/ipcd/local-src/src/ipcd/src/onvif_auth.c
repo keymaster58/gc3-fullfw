@@ -353,16 +353,37 @@ int onvif_check_ws_security(const char *soap_xml)
     /* Username must match. */
     if (strcmp(username, auth_get_user()) != 0) return -1;
 
-    /* Created timestamp must be within ±5 minutes of our clock.
-     * This is the only replay protection we have. */
+    /* Created timestamp should be within ±5 minutes of our clock — the
+     * only replay protection we have. BUT this camera has no RTC, and
+     * with NTP off (or not yet synced) the system clock is wildly wrong
+     * (e.g. ~357 days behind), which made every ONVIF client — Synology
+     * Surveillance Station included — fail to authenticate even with the
+     * correct password, because the window check rejects the (correct)
+     * client timestamp before the password digest is ever verified.
+     *
+     * So the window is only enforced when OUR clock is plausibly real
+     * (set by NTP): now >= 2020-01-01. When the clock is clearly unset
+     * we skip the window and rely on the password digest alone. The
+     * finished firmware also enables NTP by default, which restores the
+     * full ±5 min replay window on networks that have it. */
     time_t created_t;
     if (parse_iso8601(created, &created_t) != 0) return -1;
-    time_t now = time(NULL);
-    long diff = (long)(now - created_t);
-    if (diff < -300 || diff > 300) {
-        fprintf(stderr, "[onvif_auth] Created timestamp out of window "
-                        "(diff=%lds)\n", diff);
-        return -1;
+    /* Only enforce the window when NTP has actually set our clock. Without
+     * NTP (this board has no RTC) the clock is wrong by ~a year, which
+     * made the window reject every client's correct timestamp before the
+     * password digest was ever checked. When the clock is untrusted we
+     * skip the window and rely on the digest alone. */
+    if (timesync_clock_is_trusted()) {
+        time_t now = time(NULL);
+        long diff = (long)(now - created_t);
+        if (diff < -300 || diff > 300) {
+            fprintf(stderr, "[onvif_auth] Created timestamp out of window "
+                            "(diff=%lds)\n", diff);
+            return -1;
+        }
+    } else {
+        fprintf(stderr, "[onvif_auth] clock not NTP-synced; skipping "
+                        "timestamp window, verifying digest only\n");
     }
 
     /* Decode nonce. */

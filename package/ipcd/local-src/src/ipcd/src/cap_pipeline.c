@@ -228,6 +228,14 @@ struct ak_chn {
 struct ak_chn_attr {
     int frame_rate;
     int frame_depth;
+    /* GC3's libapp_video (app_video_bind_vi_venc) reads the bind attr
+     * past the 8 bytes the GC1 lib used — it validates a field at
+     * offset 8 (must be <= 1) and reads further. Passing an 8-byte
+     * struct left stack garbage there, and the bind hung. Pad to 16
+     * bytes, always zero-initialised, so those slots read as valid 0.
+     * GC1 only memcpy's the first 8 bytes, so the padding is harmless. */
+    int _reserved_08;
+    int _reserved_0c;
 };
 
 /* libapp_mem_ex.so — DMA pool policy structs (RE'd).
@@ -493,6 +501,22 @@ extern int   ak_vpss_get_sensor_fps(int dev_id, int *fps);
 
 /* libmpi_venc.so */
 extern int   ak_venc_open(const struct encode_param *param, int *out_handle_id);
+/* GC3 (libmpi_venc): ak_venc_open is a thin tail-call to ak_venc_open_ex
+ * with the middle "extended config" pointer forced to NULL. With NULL the
+ * encoder channel is opened but NOT registered in the table that
+ * ak_app_video_bind_chn() searches (app_video_find_dst_chn_all), so the
+ * subsequent VI->VENC bind blocks forever looking for it. The GC3 stock
+ * app always calls ak_venc_open_ex with a real excfg: a ~28-byte struct
+ * that is all zero except a single flag byte at offset 24 = 1 (verified
+ * at both of its open_ex call sites). Passing that makes the channel
+ * bindable. The struct's first word is a mode in 0..2 (stock uses 0). */
+extern int   ak_venc_open_ex(const struct encode_param *param,
+                             const void *excfg, int *out_handle_id);
+/* Kick the encoder to emit a keyframe. The GC3 stock app calls this right
+ * after binding; without it ak_app_video_venc_get_stream blocks forever
+ * (the encoder never produces its first frame) and the stream is black. */
+extern int   ak_venc_request_idr(int handle_id);
+struct venc_excfg_gc3 { unsigned char b[28]; };   /* zero + b[24]=1 */
 extern int   ak_venc_get_attr(int handle_id, struct encode_param *param);
 extern int   ak_venc_set_attr(int handle_id, const struct encode_param *param);
 
@@ -582,6 +606,12 @@ struct cfg {
     int             flip_en;
     int             mirror_en;
     int             no_sharpen;
+    /* MB to leave free in the ion reservation for the vendor ISP SDK's
+     * own mmap'd buffers (3DNR). See struct capture_cfg in ipcd.h. */
+    int             isp_reserve_mb;
+    int             mem_venc_mb;   /* explicit pool sizes, 0 = use table */
+    int             mem_vi_mb;
+    int             no_mem_pool;   /* 1 = create no pool (stock model)   */
 };
 
 static struct cfg G_cfg = {
@@ -600,7 +630,16 @@ static struct cfg G_cfg = {
     .max_exp_lines = 2152,
     .flip_en       = 0,
     .mirror_en     = 0,
+    .isp_reserve_mb = 0,
+    .mem_venc_mb   = 0,
+    .mem_vi_mb     = 0,
+    .no_mem_pool   = 0,
 };
+
+/* Set once a DMA pool has actually been created, so the teardown path
+ * only calls ak_mem_dma_pool_exit/ak_mem_exit when there is something to
+ * tear down (the stock-model no-pool path creates nothing). */
+static int g_mem_pool_active = 0;
 
 /* Renamed from g_run to cap_run when integrating into ipcd:
  * netmgr (main.c) owns the global g_run, this module needs its own
@@ -775,6 +814,20 @@ static void *stream_worker(void *arg)
         ep.profile      = PROFILE_MAIN;        /* 0 = H.264 main */
     }
 
+#ifdef BOARD_GC3
+    /* GC3: open_ex with a real excfg (all zero + flag byte[24]=1) so the
+     * channel is registered and the VI->VENC bind can find it. */
+    struct venc_excfg_gc3 excfg;
+    memset(&excfg, 0, sizeof(excfg));
+    excfg.b[24] = 1;
+    int rc = ak_venc_open_ex(&ep, &excfg, &s->venc_id);
+    if (rc != 0) {
+        fprintf(stderr, "[s%d] ak_venc_open_ex failed: 0x%x\n", s->idx, rc);
+        s->failed = 1;
+        return NULL;
+    }
+    fprintf(stderr, "[s%d] ak_venc_open_ex OK -> venc_id=%d\n", s->idx, s->venc_id);
+#else
     int rc = ak_venc_open(&ep, &s->venc_id);
     if (rc != 0) {
         fprintf(stderr, "[s%d] ak_venc_open failed: 0x%x\n", s->idx, rc);
@@ -782,6 +835,7 @@ static void *stream_worker(void *arg)
         return NULL;
     }
     fprintf(stderr, "[s%d] ak_venc_open OK -> venc_id=%d\n", s->idx, s->venc_id);
+#endif
 
     /* 2) Build channel handles */
     s->src.type   = 7;            /* VI */
@@ -801,6 +855,9 @@ static void *stream_worker(void *arg)
         .frame_depth = DEFAULT_FRAME_DEPTH,
         .frame_rate  = s->fps
     };
+    fprintf(stderr, "[s%d] binding VI(type=%d chn=%d) -> VENC(type=%d chn=%d) "
+            "depth=%d fps=%d ...\n", s->idx, s->src.type, s->src.chn_id,
+            s->dst.type, s->dst.chn_id, bp.frame_depth, bp.frame_rate);
     rc = ak_app_video_bind_chn(&s->src, &s->dst, &bp);
     if (rc != 0) {
         fprintf(stderr, "[s%d] ak_app_video_bind_chn failed: 0x%x\n", s->idx, rc);
@@ -822,6 +879,13 @@ static void *stream_worker(void *arg)
     }
     s->active = 1;
     fprintf(stderr, "[s%d] active, capturing\n", s->idx);
+
+    /* Kick the first keyframe. On the GC3 the encoder emits nothing until
+     * an IDR is requested, so the pull loop below would block forever.
+     * The stock app issues this right after the bind. Harmless on GC1
+     * (just forces the first frame to be a keyframe, which is what the
+     * RTSP clients want anyway). */
+    ak_venc_request_idr(s->venc_id);
 
     /* 5) Pull loop. The encoder produces Annex-B framed bitstream
      *    (i.e. NAL units separated by start codes 00 00 00 01 or
@@ -1029,8 +1093,12 @@ static int mem_pool_try(unsigned int venc_bytes, unsigned int vi_bytes)
             (venc_bytes + vi_bytes + osd_bytes) >> 20);
     rc = ak_mem_dma_pool_create(0xd, venc_bytes);
     if (rc != 0) { fprintf(stderr, "[mem] create(VENC) failed: 0x%x\n", rc); return -1; }
-    rc = ak_mem_dma_pool_create(0x07, vi_bytes);
-    if (rc != 0) { fprintf(stderr, "[mem] create(VI) failed: 0x%x\n", rc); return -1; }
+    if (vi_bytes > 0) {
+        rc = ak_mem_dma_pool_create(0x07, vi_bytes);
+        if (rc != 0) { fprintf(stderr, "[mem] create(VI) failed: 0x%x\n", rc); return -1; }
+    } else {
+        fprintf(stderr, "[mem] no VI pool (VI/ISP allocate on demand)\n");
+    }
     if (osd_bytes) {
         rc = ak_mem_dma_pool_create(OSD_MODULE_ID, osd_bytes);
         if (rc != 0) { fprintf(stderr, "[mem] create(OSD) failed: 0x%x\n", rc); return -1; }
@@ -1081,13 +1149,75 @@ static int mem_pool_init(void)
     static const struct { unsigned int venc, vi; const char *what; } sizes[] = {
         { 0xC00000, 0x1000000, "28 MB, sensors above 1080p" },
         { 0x900000, 0x0B00000, "20 MB, 1080p"               },
+        { 0x900000, 0x0800000, "17 MB, 1080p (ISP headroom)"      },
+        { 0x700000, 0x0700000, "14 MB, 1080p (more ISP headroom)" },
+        { 0x600000, 0x0600000, "12 MB, 1080p (max ISP headroom)"  },
     };
     const unsigned int n = sizeof(sizes) / sizeof(sizes[0]);
     unsigned int res = dma_reserved_bytes();
+
+    /* Stock model: create no pool at all. The GC3 stock app imports
+     * neither ak_mem_init nor ak_mem_dma_pool_create — it lets the VI /
+     * ISP / VENC libs allocate from the ion reservation on demand, which
+     * is the only way 1080p capture and the ISP 3DNR buffer both fit in
+     * the 20 MB region. */
+    if (G_cfg.no_mem_pool) {
+        /* Create no VENC/VI pool, but STILL initialise the allocator.
+         * The vendor VI->VENC bind (app_video_bind_vi_venc) allocates its
+         * buffers on demand from libplat_mem; without ak_mem_init its ion
+         * bookkeeping lists are NULL and the bind crashes with a NULL
+         * write inside libplat_mem (ion list insert). ak_mem_init only
+         * sets up those lists — it does not claim the reservation — so
+         * the ISP 3DNR and the VI/VENC buffers still allocate on demand
+         * from the full free region. */
+        static int mem_inited = 0;
+        int rc = 0;
+        if (!mem_inited) {
+            rc = ak_mem_init(0);
+            if (rc == 0) mem_inited = 1;
+        }
+        fprintf(stderr, "[mem] DT dma_reserved = %#x; no pool, ak_mem_init=%d "
+                "(stock on-demand model)\n", res, rc);
+        g_mem_pool_active = 0;   /* no dma pool -> teardown must NOT pool_exit */
+        return (rc == 0) ? 0 : -1;
+    }
+
+    /* Hold back some of the reservation for the vendor ISP SDK, which
+     * mmaps its own buffers (the 3DNR reference frame) out of the same
+     * ion region. Without this the GC3 fails ak_vi_enable_dev with
+     * "mmap isp 3dnr buf failed / Cannot allocate memory": our pools had
+     * claimed the whole reservation. 0 keeps the old whole-reservation
+     * behaviour for boards that don't need it. */
+    unsigned int hold = (unsigned int)G_cfg.isp_reserve_mb * 0x100000u;
+    unsigned int budget = (res > hold) ? (res - hold) : res;
     unsigned int i, pick = n - 1;              /* smallest if unknown */
     for (i = 0; i < n; i++)
-        if (res && sizes[i].venc + sizes[i].vi <= res) { pick = i; break; }
-    fprintf(stderr, "[mem] DT dma_reserved = %#x -> %s\n", res, sizes[pick].what);
+        if (budget && sizes[i].venc + sizes[i].vi <= budget) { pick = i; break; }
+
+    /* Explicit sizes override the table + isp_reserve when both are set. */
+    unsigned int use_venc = sizes[pick].venc;
+    unsigned int use_vi   = sizes[pick].vi;
+    char what_buf[80];
+    const char *use_what  = sizes[pick].what;
+    /* Explicit sizes override the table when --mem-venc is set. --mem-vi 0
+     * is meaningful: create the VENC pool only and leave the VI + ISP
+     * buffers to allocate on demand from the rest of the ion region. This
+     * is the split the GC3 needs: ipcd's ak_venc_open pulls the 1080p
+     * encoder's buffers from the VENC pool (without it the 1080p open
+     * hangs), while the ISP 3DNR + VI buffers need free ion (a VI pool
+     * that claims it starves them). */
+    if (G_cfg.mem_venc_mb > 0) {
+        use_venc = (unsigned int)G_cfg.mem_venc_mb * 0x100000u;
+        use_vi   = (unsigned int)G_cfg.mem_vi_mb   * 0x100000u;   /* 0 = no VI pool */
+        snprintf(what_buf, sizeof(what_buf),
+                 "explicit VENC %d MB + VI %d MB%s",
+                 G_cfg.mem_venc_mb, G_cfg.mem_vi_mb,
+                 G_cfg.mem_vi_mb == 0 ? " (VI/ISP on demand)" : "");
+        use_what = what_buf;
+    }
+    fprintf(stderr, "[mem] DT dma_reserved = %#x, isp_reserve = %u MB, "
+            "pool budget = %#x -> %s\n",
+            res, (unsigned)G_cfg.isp_reserve_mb, budget, use_what);
 
     /* The pools take all of the reservation, and right after a stop the
      * kernel can still be clearing the old ones (ion frees them later, in
@@ -1101,13 +1231,14 @@ static int mem_pool_init(void)
             fprintf(stderr, "[mem] ak_mem_init failed: 0x%x\n", rc);
             return -1;
         }
-        if (mem_pool_try(sizes[pick].venc, sizes[pick].vi) == 0) break;
+        if (mem_pool_try(use_venc, use_vi) == 0) break;
         ak_mem_dma_pool_exit();
         ak_mem_exit();
         if (tries >= MEM_POOL_TRIES || !cap_run) return -1;
         usleep(MEM_POOL_WAIT_MS * 1000);
     }
-    fprintf(stderr, "[mem] dma pool ready (%s)\n", sizes[pick].what);
+    g_mem_pool_active = 1;
+    fprintf(stderr, "[mem] dma pool ready (%s)\n", use_what);
     return 0;
 }
 
@@ -1582,6 +1713,10 @@ void capture_cfg_defaults(struct capture_cfg *cfg)
     cfg->feed_watchdog  = 1;
     cfg->ir_enable      = 1;
     cfg->ir_initial_mode= IR_MODE_AUTO;
+    cfg->isp_reserve_mb = 0;
+    cfg->mem_venc_mb    = 0;
+    cfg->mem_vi_mb      = 0;
+    cfg->no_mem_pool    = 0;
 }
 
 int capture_is_running(void)
@@ -1617,6 +1752,10 @@ static void apply_cfg(const struct capture_cfg *cfg)
     G_cfg.flip_en       = cfg->flip_en;
     G_cfg.mirror_en     = cfg->mirror_en;
     G_cfg.no_sharpen    = cfg->no_sharpen;
+    G_cfg.isp_reserve_mb = cfg->isp_reserve_mb;
+    G_cfg.mem_venc_mb   = cfg->mem_venc_mb;
+    G_cfg.mem_vi_mb     = cfg->mem_vi_mb;
+    G_cfg.no_mem_pool   = cfg->no_mem_pool;
 
     g_streams[0].idx       = 0;
     g_streams[0].failed    = 0;
@@ -1678,8 +1817,7 @@ static void *cap_supervisor_run(void *arg)
         fprintf(stderr, "[cap] vi_init failed\n");
         g_cap_super_failed = 1;
         vi_deinit();
-        ak_mem_dma_pool_exit();
-        ak_mem_exit();
+        if (g_mem_pool_active) { ak_mem_dma_pool_exit(); ak_mem_exit(); g_mem_pool_active = 0; }
         return NULL;
     }
 
@@ -1786,8 +1924,7 @@ cleanup:
         }
     }
     vi_deinit();
-    ak_mem_dma_pool_exit();
-    ak_mem_exit();
+    if (g_mem_pool_active) { ak_mem_dma_pool_exit(); ak_mem_exit(); g_mem_pool_active = 0; }
 
     fprintf(stderr, "[cap] bye\n");
     return NULL;

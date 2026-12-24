@@ -26,6 +26,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <errno.h>
 #include <time.h>
 #include <getopt.h>
@@ -448,6 +449,14 @@ static void usage(const char *prog)
         "  --no-ir                 disable automatic IR-cut switching\n"
         "  --flip                  flip the image vertically\n"
         "  --mirror                mirror the image horizontally\n"
+        "  --isp-reserve MB        leave MB of the DMA reservation free for\n"
+        "                          the ISP SDK (GC3 3DNR; default 0)\n"
+        "  --preroll-ms MS         RTSP jitter-buffer pre-roll / latency floor\n"
+        "                          (default 1500; lower = less latency, 0 = none)\n"
+        "  --no-mem-pool           create no VENC/VI pool; let the libs\n"
+        "                          allocate on demand (GC3 stock model)\n"
+        "  --mem-venc MB           explicit VENC pool size (0 = auto)\n"
+        "  --mem-vi MB             explicit VI pool size   (0 = auto)\n"
         "                          (both = 180 rotation, for sensors\n"
         "                           mounted upside down)\n"
         "\n"
@@ -489,6 +498,11 @@ static int parse_args(int argc, char **argv)
         { "no-ir",        no_argument,       NULL, 12  },
         { "flip",         no_argument,       NULL, 13  },
         { "mirror",       no_argument,       NULL, 14  },
+        { "isp-reserve",  required_argument, NULL, 15  },
+        { "no-mem-pool",  no_argument,       NULL, 16  },
+        { "mem-venc",     required_argument, NULL, 17  },
+        { "mem-vi",       required_argument, NULL, 18  },
+        { "preroll-ms",   required_argument, NULL, 19  },
         { NULL, 0, NULL, 0 }
     };
 
@@ -534,6 +548,29 @@ static int parse_args(int argc, char **argv)
         case  9: g_capture_cfg.enable_sub    = 0; break;
         case 10: g_capture_cfg.feed_watchdog = 0; break;
         case 12: g_capture_cfg.ir_enable     = 0; break;
+        case 15: {
+            int m = atoi(optarg);
+            if (m < 0 || m > 24) {
+                fprintf(stderr, "invalid --isp-reserve (0..24 MB)\n"); return 2;
+            }
+            g_capture_cfg.isp_reserve_mb = m; break;
+        }
+        case 16: g_capture_cfg.no_mem_pool = 1; break;
+        case 17: {
+            int m = atoi(optarg);
+            if (m < 0 || m > 28) { fprintf(stderr, "invalid --mem-venc (0..28 MB)\n"); return 2; }
+            g_capture_cfg.mem_venc_mb = m; break;
+        }
+        case 18: {
+            int m = atoi(optarg);
+            if (m < 0 || m > 28) { fprintf(stderr, "invalid --mem-vi (0..28 MB)\n"); return 2; }
+            g_capture_cfg.mem_vi_mb = m; break;
+        }
+        case 19: {
+            int m = atoi(optarg);
+            if (m < 0 || m > 5000) { fprintf(stderr, "invalid --preroll-ms (0..5000)\n"); return 2; }
+            g_rtsp_preroll_ms = m; break;
+        }
         default:
             usage(argv[0]); return 2;
         }
@@ -549,8 +586,62 @@ static int parse_args(int argc, char **argv)
 /* ---------------------------------------------------------------- */
 /* main                                                             */
 /* ---------------------------------------------------------------- */
+/* Crash catcher: on GC3 the VI->VENC bind dies with no log line after
+ * "[sN] binding ...". This proves whether it is a fault (and where) vs a
+ * hang. SA_SIGINFO gives the faulting address; the ucontext gives the PC.
+ * Writes are via raw write(2) (async-signal-safe) to fd 2, then _exit. */
+static void ipcd_crash_handler(int sig, siginfo_t *si, void *uctx)
+{
+    char buf[160];
+    unsigned long pc = 0;
+#if defined(__arm__)
+    const ucontext_t *uc = (const ucontext_t *)uctx;
+    if (uc) pc = (unsigned long)uc->uc_mcontext.arm_pc;
+#else
+    (void)uctx;
+#endif
+    int n = snprintf(buf, sizeof(buf),
+        "\n[CRASH] signal=%d addr=%p pc=0x%lx — faulting here\n",
+        sig, si ? si->si_addr : (void *)0, pc);
+    if (n > 0) { ssize_t w = write(2, buf, (size_t)n); (void)w; }
+    /* Dump the memory map so pc can be resolved to <lib>+<offset>.
+     * Raw open/read/write only (async-signal-safe). */
+    {
+        int fd = open("/proc/self/maps", O_RDONLY);
+        if (fd >= 0) {
+            ssize_t r;
+            char mb[1024];
+            ssize_t hw = write(2, "[CRASH] maps:\n", 14); (void)hw;
+            while ((r = read(fd, mb, sizeof(mb))) > 0) {
+                ssize_t w2 = write(2, mb, (size_t)r); (void)w2;
+            }
+            close(fd);
+        }
+    }
+    _exit(128 + sig);
+}
+
 int main(int argc, char **argv)
 {
+    /* Never lose a log line to buffering when stderr is redirected to a
+     * file (as the SD-card test hook does): a hang or crash inside a
+     * vendor call must still leave the last line we wrote on disk. */
+    setvbuf(stderr, NULL, _IONBF, 0);
+
+    /* Install the crash catcher before anything else. */
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = ipcd_crash_handler;
+        sa.sa_flags = SA_SIGINFO;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGSEGV, &sa, NULL);
+        sigaction(SIGBUS,  &sa, NULL);
+        sigaction(SIGILL,  &sa, NULL);
+        sigaction(SIGABRT, &sa, NULL);
+        sigaction(SIGFPE,  &sa, NULL);
+    }
+
     /* Not the clock, NTP sets that later. */
     struct timespec boot;
     clock_gettime(CLOCK_MONOTONIC, &boot);

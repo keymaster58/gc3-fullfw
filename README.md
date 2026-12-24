@@ -1,10 +1,20 @@
-# GC3-FullFW — open firmware for the GNCC GC3
+# GC3-FullFW — open firmware for the GNCC GC1 / GC3
 
-A complete, cloud-free replacement firmware for the **GNCC GC3** IP camera
-(Anyka **AK3918EV330**, ANYKAH3B board, SmartSens **SC2331** sensor).
-Everything runs on the camera — **no cloud, no vendor app, no account** — and
-the firmware works **without an SD card** (fonts, sounds and the web UI are
-embedded in the daemon).
+A complete, cloud-free replacement firmware for the **GNCC GC1** and
+**GNCC GC3** indoor IP cameras (Anyka AK39xx). Everything runs on the camera —
+**no cloud, no vendor app, no account** — and the firmware works **without an
+SD card** (fonts, sounds and the web UI are embedded in the daemon).
+
+**Does it run on my camera?** Check the **FCC ID** on the label (underside of
+the camera). These run GC3-FullFW — the board inside doesn't matter, the
+firmware auto-detects it:
+
+| Camera | FCC ID |
+| --- | --- |
+| GNCC GC1 | `2A24P-GC1` |
+| GNCC GC3 | `2A3PR-GC3` |
+
+See [docs/06-supported-cameras.md](docs/06-supported-cameras.md) for details.
 
 RTSP · ONVIF (Profile S) · local web UI · two-way audio · motion detection with
 zones · MQTT / Home-Assistant · burned-in OSD · privacy zones.

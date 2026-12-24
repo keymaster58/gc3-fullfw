@@ -11,13 +11,17 @@ licence texts are in `installer/licenses/`. Each release ships a source bundle
 `gc3-fullfw-sources-<version>.tar` (built by `installer/make-sources.sh`)
 with the complete corresponding source for the GPL/LGPL components below.
 uClibc-ng, libgcc, libatomic and `librt.so` come as binaries from the Tuya BSP
-toolchain; their source is linked below.
+toolchain; their source is linked below. On GC3/AV130 the image also ships two
+unmodified mainline Linux USB modules (`usbcore.ko`, `usb-common.ko`, GPL-2.0)
+from the camera's own kernel version (CIP 4.4.302-cip94); their corresponding
+source is the official CIP kernel release, linked in the table below.
 
 ## In the firmware the camera runs
 
 | Component | Version | Licence | Source |
 | --- | --- | --- | --- |
-| Linux kernel | 4.4.192, Anyka/Tuya vendor tree | GPL-2.0 | `linux-ak-4.4.192.tar.gz` in the source bundle, from the [Tuya BSP](https://github.com/tuya/tuya-bsp-gpl-public-components) |
+| Linux kernel (GC1/EV330) | 4.4.192, Anyka/Tuya vendor tree | GPL-2.0 | `linux-ak-4.4.192.tar.gz` in the source bundle, from the [Tuya BSP](https://github.com/tuya/tuya-bsp-gpl-public-components) |
+| Linux USB modules (GC3/AV130 only): `usbcore.ko`, `usb-common.ko` | from kernel 4.4.302-cip94 (CIP stable) | GPL-2.0 | official CIP release [`linux-cip-4.4.302-cip94.tar.xz`](https://cdn.kernel.org/pub/linux/kernel/projects/cip/4.4/linux-cip-4.4.302-cip94.tar.xz) on kernel.org; git tag `v4.4.302-cip94` in [linux-cip](https://git.kernel.org/pub/scm/linux/kernel/git/cip/linux-cip.git/) |
 | BusyBox | 1.37.0 | GPL-2.0 | source bundle, `buildroot-packages/busybox-*` |
 | Dropbear | 2026.93 (libtommath/libtomcrypt inside) | MIT; libtom parts public domain / Unlicense | source bundle, `buildroot-packages/dropbear-*` |
 | uClibc-ng | 1.0.28 | LGPL-2.1 | binary from the Tuya BSP toolchain; source at [uclibc-ng.org](https://uclibc-ng.org/) |
@@ -42,7 +46,8 @@ them at runtime (the stock APP partition stays in place at `/usr`):
 - Anyka media libraries: `libplat_*.so`, `libmpi_*.so`, `libak*.so`, `libapp_*.so`
 - the kernel modules in `/usr/modules/*.ko`
 - the vendor `cfg80211.ko` (stored gzip-compressed in the CONFIG partition)
-- the sensor tuning `isp_sc2331_mipi_2lane_h3b_15fps.conf`
+- the proprietary sensor/ISP tuning: `isp_sc2331_mipi_2lane_h3b_15fps.conf`
+  (GC1/EV330) or `isp_gc20c3_040203.conf` (GC3/AV130)
 
 hostapd, wpa_supplicant and udhcpd are likewise used from the stock APP
 partition on the camera and are not redistributed here.

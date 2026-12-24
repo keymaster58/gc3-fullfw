@@ -115,9 +115,20 @@ struct sn_chn {
 struct sn_chn_attr {
     int frame_depth;
     int frame_rate;     /* (num << 16) | denom */
+    int _reserved_08;   /* GC3 bind reads attr offset 8; keep it zeroed */
+    int _reserved_0c;
 };
 
 extern int ak_venc_open(const struct sn_encode_param *param, int *out_handle_id);
+/* GC3: same story as the main encoders (see cap_pipeline.c) — ak_venc_open
+ * is a stub for ak_venc_open_ex(param, NULL, handle) and leaves the JPEG
+ * channel unregistered, so the VI->JPEG bind fails (0x101). open_ex with a
+ * real excfg (all zero + byte[24]=1) registers it. request_idr kicks the
+ * first frame. */
+extern int ak_venc_open_ex(const struct sn_encode_param *param,
+                           const void *excfg, int *out_handle_id);
+extern int ak_venc_request_idr(int handle_id);
+struct sn_venc_excfg_gc3 { unsigned char b[28]; };
 extern int ak_venc_close(int handle_id);
 extern int ak_app_video_bind_chn(struct sn_chn *src, struct sn_chn *dst,
                                  struct sn_chn_attr *bp);
@@ -265,11 +276,22 @@ static int jpeg_channel_open(void)
     ep.smart_quality= 50;
 
     int venc_id = SNAPSHOT_VENC_ID;
+#ifdef BOARD_GC3
+    struct sn_venc_excfg_gc3 sn_excfg;
+    memset(&sn_excfg, 0, sizeof(sn_excfg));
+    sn_excfg.b[24] = 1;
+    int rc = ak_venc_open_ex(&ep, &sn_excfg, &venc_id);
+    if (rc != 0) {
+        fprintf(stderr, "[snap] ak_venc_open_ex(JPEG) failed: 0x%x\n", rc);
+        return -1;
+    }
+#else
     int rc = ak_venc_open(&ep, &venc_id);
     if (rc != 0) {
         fprintf(stderr, "[snap] ak_venc_open(JPEG) failed: 0x%x\n", rc);
         return -1;
     }
+#endif
     if (venc_id != SNAPSHOT_VENC_ID) {
         /* The SDK assigns its own venc_id, may not honour ours. Log
          * but continue — we use whatever it gave us. */
@@ -302,6 +324,11 @@ static int jpeg_channel_open(void)
         ak_venc_close(venc_id);
         return -1;
     }
+
+#ifdef BOARD_GC3
+    /* Kick the first frame — the GC3 encoder emits nothing otherwise. */
+    ak_venc_request_idr(venc_id);
+#endif
 
     /* Stash the active venc_id in shared state. The .chn_id we'll
      * use when pulling stream is the same. */

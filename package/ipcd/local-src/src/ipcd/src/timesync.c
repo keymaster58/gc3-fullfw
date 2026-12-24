@@ -166,6 +166,14 @@ static void rtc_write(void)
 }
 
 static int g_ntp_answers = 1;   /* so that the first failure is logged */
+/* 1 once NTP has actually set/adjusted the clock from a real server, so
+ * the rest of the firmware knows the wall clock can be trusted. Stays 0
+ * when NTP is off or unreachable (this board has no RTC). Consumers:
+ * onvif_auth.c relaxes its ±5-min WS-Security timestamp window while this
+ * is 0, otherwise every ONVIF client (e.g. Synology Surveillance Station)
+ * fails to authenticate against the wildly-wrong default clock. */
+static int g_clock_trusted = 0;
+int timesync_clock_is_trusted(void) { return g_clock_trusted; }
 
 /* Asks the server and corrects the clock. Returns 0 if it answered. */
 static int clock_correct(const char *configured)
@@ -180,6 +188,7 @@ static int clock_correct(const char *configured)
         return -1;
     }
     g_ntp_answers = 1;
+    g_clock_trusted = 1;   /* NTP answered: the wall clock is now real */
     if (offset >= NTP_STEP_SECS || offset <= -NTP_STEP_SECS) {
         double t = clock_now() + offset;
         struct timeval tv;

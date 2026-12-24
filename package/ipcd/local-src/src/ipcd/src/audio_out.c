@@ -335,13 +335,22 @@ extern int ak_ao_send_frame(unsigned int handle_id,
                             const void *data, unsigned int len,
                             int *out_param);
 
-/* ak_ao_set_speaker(dev_id, enable) — toggles the amplifier
- * enable line (board-specific GPIO; on this hardware
- * Debug_log says "enable speaker 0 gpio 1"). */
-extern int ak_ao_set_speaker(unsigned int dev_id, unsigned int enable);
-
+/* ak_ao_set_speaker(dev_id, enable) — toggles the amplifier enable line
+ * (board-specific GPIO; GC1 debug log says "enable speaker 0 gpio 1").
+ * The GC3 SDK (V3.4.x) dropped ak_ao_set_speaker and ak_ao_wait_play_finish:
+ * there the amp is enabled implicitly by ak_ao_open, and the play buffer is
+ * drained with ak_ao_flush. Shim both for GC3 so the call sites stay the same. */
 extern int ak_ao_set_volume(unsigned int handle_id, int volume);
+#ifdef BOARD_GC3
+extern int ak_ao_flush(unsigned int handle_id);
+static inline int ak_ao_set_speaker(unsigned int dev_id, unsigned int enable)
+    { (void)dev_id; (void)enable; return 0; }
+static inline int ak_ao_wait_play_finish(unsigned int handle_id)
+    { return ak_ao_flush(handle_id); }
+#else
+extern int ak_ao_set_speaker(unsigned int dev_id, unsigned int enable);
 extern int ak_ao_wait_play_finish(unsigned int handle_id);
+#endif
 
 /* ============================================================ */
 /* AO channel state                                              */

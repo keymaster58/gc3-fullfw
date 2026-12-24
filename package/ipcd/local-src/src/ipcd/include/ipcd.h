@@ -146,6 +146,31 @@ struct capture_cfg {
     int           no_sharpen;         /* 1 = disable ISP sharpening */           /* 1 = horizontal mirror */
     int           ir_enable;           /* 1 = call ir_init() */
     ir_mode_t     ir_initial_mode;     /* default IR_MODE_AUTO */
+    /* MB of the DMA/ion reservation to leave UNCLAIMED by our VENC+VI
+     * pools, so the vendor ISP SDK can mmap its own buffers (the 3DNR
+     * reference buffer in particular) from the same ion region. 0 keeps
+     * the old behaviour (pools take the whole reservation) for boards
+     * whose ISP does not allocate out of it (GC1/EV330). The GC3's
+     * gc20c3 + libplat_isp_sdk V9.1.00 needs a few MB here or
+     * ak_vi_enable_dev fails with "mmap isp 3dnr buf failed". */
+    int           isp_reserve_mb;
+    /* Explicit VENC / VI pool sizes in MB. When BOTH are > 0 they are
+     * used verbatim and the size table + isp_reserve are ignored. This
+     * decouples the two: the GC3 needs VI >= 8 MB for the 1080p capture
+     * buffers AND >= ~5 MB left free for the ISP 3DNR, which the coupled
+     * table could not express (shrinking the pool shrank VI too). 0/0
+     * keeps the table behaviour. */
+    int           mem_venc_mb;
+    int           mem_vi_mb;
+    /* Do not pre-create the VENC/VI DMA pools at all: call nothing of the
+     * ak_mem_dma_pool_* family and let the VI / ISP / VENC libs allocate
+     * their buffers on demand from the ion reservation. This is exactly
+     * what the GC3 stock app does (it imports neither ak_mem_init nor
+     * ak_mem_dma_pool_create), and it is the only split that fits 1080p
+     * capture + the ISP 3DNR buffer in the board's 20 MB reservation:
+     * any pre-partition either starves the ISP (no free ion) or the VI
+     * (pool too small). 0 keeps the pre-created pool (GC1/EV330). */
+    int           no_mem_pool;
 };
 
 void capture_cfg_defaults(struct capture_cfg *cfg);
@@ -737,6 +762,13 @@ int  auth_parse_kv(const char *src, const char *key,
 /* ---------------------------------------------------------------- */
 int  timesync_oneshot(void);
 int  timesync_daemon_start(void);
+/* 1 once NTP has set the clock from a real server; 0 when NTP is off or
+ * unreachable (this board has no RTC, so the clock is otherwise wrong). */
+int  timesync_clock_is_trusted(void);
+
+/* RTSP pre-roll window in ms (defined in rtsp_server.c). Also the
+ * steady-state latency floor; set via --preroll-ms / settings.txt. */
+extern int g_rtsp_preroll_ms;
 
 typedef enum { LED_OFF, LED_ON, LED_BLINK_SLOW, LED_BLINK_FAST } led_mode_t;
 int  led_set(const char *led_path, led_mode_t mode);

@@ -3,15 +3,21 @@
 ===========================================================================
 
 WHAT THIS IS
-  A microSD-card installer that converts a GNCC GC3 (Anyka AK3918EV330,
-  SmartSens SC2331) from the stock cloud firmware to the GC3-FullFW open
-  firmware (RTSP / ONVIF / local web UI, no cloud).
+  A microSD-card installer that converts a GNCC camera from the stock cloud
+  firmware to the GC3-FullFW open firmware (RTSP / ONVIF / local web UI, no
+  cloud). ONE card serves both supported boards; it detects which one it is
+  running on and installs the right way:
+    - GC1  = Anyka AK3918EV330 + SmartSens SC2331  -> flashes KERNEL + ROOTFS
+    - GC3  = Anyka AK3918AV130 + GalaxyCore gc20c3  -> flashes ROOTFS only and
+             keeps the camera's own stock kernel (its 4.4 kernel already boots
+             our rootfs). The shipped kernel is never written to a GC3.
 
   It is COPYRIGHT-CLEAN: this card carries only free software -- the Linux
-  kernel (GPL), BusyBox (GPL), Dropbear (MIT), our ipcd and our mtdflash.
-  Every proprietary Anyka library/module is read from the camera's OWN flash
-  during the install and is NEVER copied onto the card or into a
-  redistributable image.
+  kernel and two mainline Linux USB modules (GPL), BusyBox (GPL), Dropbear
+  (MIT), our ipcd and our mtdflash. Every proprietary Anyka library/module,
+  AND the proprietary ISP tuning, is read from the camera's OWN flash during
+  the install and is NEVER copied onto the card or into a redistributable
+  image. (See /etc/licenses.txt on the installed camera.)
 
 HOW IT WORKS (no vendor blob ever leaves the camera)
   * The stock firmware's factory "wifitest" hook runs /wifitest/wifi_test.sh,
@@ -19,12 +25,12 @@ HOW IT WORKS (no vendor blob ever leaves the camera)
     the install does not depend on any stock tool).
   * At that moment the stock APP partition is mounted at /usr, so all vendor
     .so libraries and kernel modules are present on the camera itself.
-  * The installer flashes only KERNEL + ROOTFS with our free images and
-    LEAVES THE STOCK APP PARTITION UNTOUCHED -- it keeps serving the vendor
-    libraries/modules at runtime (mounted read-only at /usr).
+  * The installer flashes our free images (KERNEL + ROOTFS on GC1; ROOTFS only
+    on GC3) and LEAVES THE STOCK APP PARTITION UNTOUCHED -- it keeps serving
+    the vendor libraries/modules at runtime (mounted read-only at /usr).
   * The two vendor files that live in the stock ROOTFS (cfg80211.ko and the
-    SC2331 ISP tuning) are copied into the camera's CONFIG partition so the
-    new firmware can load them.
+    ISP tuning for this camera's sensor) are copied into the camera's CONFIG
+    partition so the new firmware can load them.
 
 ---------------------------------------------------------------------------
 BEFORE YOU START  --  the camera must be on STOCK firmware

@@ -1983,7 +1983,16 @@ static int unpack_nals(const uint8_t *buf, size_t buf_len,
  *   `--network-caching=3000` (i.e. 3-second buffer), which is the
  *   "smoking gun" that confirmed the diagnosis.
  */
-#define PRE_ROLL_MS  1500
+/* Pre-roll window, in ms of camera-time, that we burst without pacing to
+ * fill the client jitter buffer. This value is ALSO the steady-state
+ * latency floor: playout ends up anchored ~PRE_ROLL_MS behind real time.
+ * 1500 was a conservative choice tuned for ~8 fps ingest; on a 15 fps LAN
+ * stream a much smaller window fills the buffer fast enough. Runtime-
+ * tunable via --preroll-ms / settings.txt RTSP_PREROLL_MS so it can be
+ * dialled in per network/client without a rebuild. 0 disables pacing
+ * entirely (lowest latency, but the client must tolerate it). */
+#define PRE_ROLL_MS_DEFAULT  1500
+int g_rtsp_preroll_ms = PRE_ROLL_MS_DEFAULT;
 
 static void pace_au(uint64_t ts_camera_ms,
                      uint64_t *ts_camera_base,
@@ -2000,7 +2009,8 @@ static void pace_au(uint64_t ts_camera_ms,
      * (RTP timestamps still derive from camera_ts_ms), so once we
      * exit pre-roll the player's buffer is full and timestamps
      * align with its wall clock. */
-    if (ts_camera_ms - *ts_camera_base < PRE_ROLL_MS) {
+    if (g_rtsp_preroll_ms > 0 &&
+        ts_camera_ms - *ts_camera_base < (uint64_t)g_rtsp_preroll_ms) {
         return;  /* burst — don't sleep */
     }
 

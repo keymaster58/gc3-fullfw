@@ -74,6 +74,19 @@ MK=$(pnum KERNEL); MR=$(pnum ROOTFS); MC=$(pnum CONFIG); MA=$(pnum APP)
 [ -n "$MK" ] && [ -n "$MR" ] && [ -n "$MC" ] || fail "could not find KERNEL/ROOTFS/CONFIG partitions in /proc/mtd"
 log "KERNEL=mtd$MK ROOTFS=mtd$MR CONFIG=mtd$MC APP=mtd$MA"
 
+# ------------------------------------------------------------- board detect --
+# GC1 = Anyka AK3918EV330 (SmartSens SC2331); the installer ships a matching
+# custom KERNEL and flashes KERNEL + ROOTFS.
+# GC3 = Anyka AK3918AV130 (GalaxyCore gc20c3); its stock kernel 4.4.x already
+# boots a squashfs rootfs with init=/sbin/init, so we keep the stock KERNEL and
+# APP untouched and flash the ROOTFS only. The shipped uImage is the EV330
+# kernel and must NEVER be written to an AV130 (cross-flash guard below).
+BOARD=ev330
+if [ -e /usr/modules/sensor_gc20c3.ko ] || ls /etc/isp_gc20c3*.conf >/dev/null 2>&1; then
+  BOARD=av130
+fi
+log "board detected: $BOARD"
+
 # ---------------------------------------------- sanity: stock + vendor libs --
 if [ ! -e /usr/lib/libplat_vi.so ]; then
   [ "$FORCE" = yes ] || fail "vendor libraries not at /usr/lib -- is the camera on STOCK firmware? Restore stock first, or set FORCE_UNKNOWN_FIRMWARE=yes."
@@ -86,12 +99,19 @@ if [ -z "$ISP" ];      then [ "$FORCE" = yes ] || fail "ISP tuning isp_*.conf no
 log "vendor files to extract: ${CFG80211:-none} ; ${ISP:-none}"
 
 # -------------------------------------------------- card files + size check --
-for f in uImage root.sqsh4 mtdflash; do [ -s "$CARD/$f" ] || fail "missing card file: $f"; done
+# ROOTFS + mtdflash are always needed; uImage only on EV330 (GC1).
+for f in root.sqsh4 mtdflash; do [ -s "$CARD/$f" ] || fail "missing card file: $f"; done
 cp "$CARD/mtdflash" $W/mtdflash; chmod +x $W/mtdflash
-ks=$(stat -c%s "$CARD/uImage"); rs=$(stat -c%s "$CARD/root.sqsh4")
-[ "$ks" -le "$(psize KERNEL)" ] || fail "uImage ($ks) larger than KERNEL partition"
+rs=$(stat -c%s "$CARD/root.sqsh4")
 [ "$rs" -le "$(psize ROOTFS)" ] || fail "root.sqsh4 ($rs) larger than ROOTFS partition"
-log "card files ok: uImage=$ks root.sqsh4=$rs"
+if [ "$BOARD" = ev330 ]; then
+  [ -s "$CARD/uImage" ] || fail "missing card file: uImage (required on GC1/EV330)"
+  ks=$(stat -c%s "$CARD/uImage")
+  [ "$ks" -le "$(psize KERNEL)" ] || fail "uImage ($ks) larger than KERNEL partition"
+  log "card files ok: uImage=$ks root.sqsh4=$rs"
+else
+  log "card files ok: root.sqsh4=$rs (AV130: stock kernel kept, uImage not used)"
+fi
 
 # --------------------------------------------------------- camera id + rng ---
 camera_id(){
@@ -183,11 +203,19 @@ ACCESS="$CARD/CAMERA-ACCESS-$ID.txt"
 
 # -------------------- flash (watchdog NOT armed in wifitest -> no 'wdt') -----
 set_led flash
-log "flashing KERNEL (mtd$MK) ..."
-$W/mtdflash "$CARD/uImage"     /dev/mtd$MK >> "$LOG" 2>&1 || fail "KERNEL flash/verify failed"
-log "flashing ROOTFS (mtd$MR) ..."
-$W/mtdflash "$CARD/root.sqsh4" /dev/mtd$MR >> "$LOG" 2>&1 || fail "ROOTFS flash/verify failed"
-log "flash + read-back verify OK (kernel + rootfs)"
+if [ "$BOARD" = ev330 ]; then
+  log "flashing KERNEL (mtd$MK) ..."
+  $W/mtdflash "$CARD/uImage"     /dev/mtd$MK >> "$LOG" 2>&1 || fail "KERNEL flash/verify failed"
+  log "flashing ROOTFS (mtd$MR) ..."
+  $W/mtdflash "$CARD/root.sqsh4" /dev/mtd$MR >> "$LOG" 2>&1 || fail "ROOTFS flash/verify failed"
+  log "flash + read-back verify OK (kernel + rootfs)"
+else
+  # AV130/GC3: ROOTFS only. The stock kernel + APP stay as-is. Cross-flash
+  # guard: the shipped uImage is the EV330 kernel — never write it here.
+  log "AV130: keeping stock KERNEL (mtd$MK) and APP (mtd$MA); flashing ROOTFS only"
+  $W/mtdflash "$CARD/root.sqsh4" /dev/mtd$MR >> "$LOG" 2>&1 || fail "ROOTFS flash/verify failed"
+  log "flash + read-back verify OK (rootfs only, stock kernel kept)"
+fi
 
 # ------------------------------------------------------------------- done ----
 set_led done

@@ -28,6 +28,14 @@ case "$TGT" in
   *) echo "target must be rootfs, app or full (got '$TGT')" >&2; exit 1 ;;
 esac
 
+# Board tag for the cross-flash guard in S05autoupdate. Override with BOARD=.
+# The ROOTFS is board-neutral (both ipcd builds, chosen at boot) -> any.
+# A KERNEL/full image is the EV330 (GC1) kernel -> ev330 (refused on AV130).
+if [ -z "${BOARD:-}" ]; then
+  case "$TGT" in full) BOARD=ev330 ;; *) BOARD=any ;; esac
+fi
+case "$BOARD" in any|ev330|av130) ;; *) echo "BOARD must be any, ev330 or av130" >&2; exit 1 ;; esac
+
 [ -f "$IMG" ] || { echo "no such image: $IMG" >&2; exit 1; }
 SZ=$(wc -c < "$IMG")
 [ "$SZ" -le "$LIMIT" ] || { echo "image too big: $SZ > $LIMIT for target $TGT" >&2; exit 1; }
@@ -38,12 +46,13 @@ case "$OUT" in /*) OUTABS=$OUT ;; *) OUTABS=$(pwd)/$OUT ;; esac
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 cp "$IMG" "$TMP/$NAME"
-printf 'format=1\ntarget=%s\nversion=%s\nimage=%s\n' "$TGT" "$VER" "$NAME" > "$TMP/manifest"
+printf 'format=1\ntarget=%s\nversion=%s\nboard=%s\nimage=%s\n' "$TGT" "$VER" "$BOARD" "$NAME" > "$TMP/manifest"
 ( cd "$TMP" && sha256sum "$NAME" manifest > SHA256SUMS )
 ( cd "$TMP" && tar cf "$OUTABS" manifest "$NAME" SHA256SUMS )
 
 echo "wrote $OUT"
 echo "  target : $TGT"
+echo "  board  : $BOARD"
 echo "  image  : $NAME ($SZ bytes, limit $LIMIT)"
 echo "  version: $VER"
 echo "  sha256 : $(cd "$TMP" && sha256sum "$NAME" | cut -d' ' -f1)"

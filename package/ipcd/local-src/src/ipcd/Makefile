@@ -51,7 +51,7 @@ INC      := -Iinclude -Isrc
 CFLAGS   := -Os -Wall -Wextra -std=gnu99 \
             -ffunction-sections -fdata-sections \
             -Wno-format-truncation \
-            -D_GNU_SOURCE $(INC)
+            -D_GNU_SOURCE $(INC) $(EXTRA_CFLAGS)
 
 # -------------------------------------------------------------------
 # Link flags
@@ -69,9 +69,12 @@ CFLAGS   := -Os -Wall -Wextra -std=gnu99 \
 # the camera, so a manual ./ipcd invocation finds the .so files even
 # without the env var.
 # -------------------------------------------------------------------
-LDFLAGS  := -L$(LIB_DIR) \
-            -Wl,--start-group \
-               -lapp_video -lmpi_venc -lplat_vi \
+# Vendor SDK libraries to link. Overridable per board: the GC1 (AK3918EV330)
+# SDK keeps the video/audio encoders in libakv_encode / libapp_aenc_ex, while
+# the GC3 (AK3918AV130, SDK V3.4.x) moved the same ak_venc_* / ak_aenc_* symbols
+# into libmpi_venc / libmpi_aenc and dropped those two libs. Same symbol names,
+# different packaging — so a board build only swaps this list.
+VENDOR_LIBS ?= -lapp_video -lmpi_venc -lplat_vi \
                -lapp_osd_ex -lmpi_osd \
                -lakv_encode -lapp_mem_ex \
                -lplat_vpss -lplat_isp_sdk -lplat_vqe \
@@ -80,7 +83,11 @@ LDFLAGS  := -L$(LIB_DIR) \
                -lplat_timer -lakmedia -lakaudiofilter \
                -lplat_ao -lmpi_adec -lapp_aenc_ex \
                -lplat_ai -lmpi_aenc \
-               -lakaudiocodec \
+               -lakaudiocodec
+
+LDFLAGS  := -L$(LIB_DIR) \
+            -Wl,--start-group \
+               $(VENDOR_LIBS) \
             -Wl,--end-group \
             -lpthread -ldl -lm -lrt \
             -Wl,--gc-sections \
