@@ -27,7 +27,7 @@
 /* Version, exposed across modules. Overridable from the Makefile
  * for git-based version stamping. */
 #ifndef IPCD_VERSION
-#define IPCD_VERSION "1.1-gc3-fullfw"
+#define IPCD_VERSION "1.2.4-gc3-fullfw"
 #endif
 
 /* ---------------------------------------------------------------- */

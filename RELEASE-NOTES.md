@@ -1,6 +1,20 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.2.3-gc3-fullfw (ipcd `1.1-gc3-fullfw`)
+**Version:** 1.2.4-gc3-fullfw (ipcd `1.2.4-gc3-fullfw`)
+
+## Fixes in 1.2.4 — Home Assistant / MQTT
+
+- **Motion level always 0 in HA:** the `motion_level` sensor was sampled by the
+  ~30 s MQTT heartbeat while the detector polls every 200 ms, so the reading
+  almost always caught the resting value 0. The sensor now reports the peak
+  level since the last heartbeat, so it reflects recent activity.
+- **Threshold change in the web UI not reflected in HA:** the retained state
+  topics (incl. `md_threshold/state`) were published only on connect. They are
+  now re-published on every heartbeat, so a threshold edited in the web UI
+  reaches Home Assistant within one heartbeat instead of only on reconnect.
+- The ipcd version string is now `1.2.4-gc3-fullfw`, so the firmware version
+  shown in Home Assistant (device info) and ONVIF matches the release — handy
+  for confirming the update took.
 
 ## Fixes in 1.2.3 — source-audit hardening
 
