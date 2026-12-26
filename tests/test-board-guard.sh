@@ -36,6 +36,39 @@ check reject av130   rootfs ev330 "rootfs + ev330 on AV130 (mismatch)"
 check accept ev330   app    ev330 "app + ev330 on EV330 (match)"
 check reject ev330   bogus  any   "unknown target"
 
+# ---- real simulated board filesystems (not just GC3_FAKE_BOARD) ----
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+mkroot() { # mkroot <name> ; echoes a fresh root dir
+    d="$TMP/$1"; mkdir -p "$d/usr/modules" "$d/etc/config"; echo "$d"; }
+detect() { GC3_DETECT_ROOT="$1" gc3_detect_board; }
+dcheck() { # dcheck <want> <root> <desc>
+    got=$(detect "$2")
+    if [ "$got" = "$1" ]; then pass=$((pass+1)); printf 'ok   detect %-36s -> %s\n' "$3" "$got"
+    else fail=$((fail+1)); printf 'FAIL detect %-36s -> got %s want %s\n' "$3" "$got" "$1"; fi
+}
+
+R=$(mkroot ev330_isp);  : > "$R/etc/config/isp_sc2331_mipi_2lane_h3b_15fps.conf"
+dcheck ev330 "$R" "EV330 by isp_sc2331 config"
+R=$(mkroot ev330_mod);  : > "$R/usr/modules/sensor_sc2331.ko"
+dcheck ev330 "$R" "EV330 by sensor_sc2331.ko"
+R=$(mkroot av130_isp);  : > "$R/etc/config/isp_gc2053_mipi.conf"
+dcheck av130 "$R" "AV130 by isp_gc2053 config"
+R=$(mkroot av130_mod);  : > "$R/usr/modules/sensor_gc20c3.ko"
+dcheck av130 "$R" "AV130 by sensor_gc20c3.ko"
+R=$(mkroot none)
+dcheck unknown "$R" "no sensor files -> unknown"
+R=$(mkroot both); : > "$R/etc/config/isp_sc2331_x.conf"; : > "$R/etc/config/isp_gc2053_x.conf"
+dcheck unknown "$R" "contradictory (both) -> unknown"
+
+# and the guard decision on real detection: full must be refused on unknown/av130
+realallow() { GC3_DETECT_ROOT="$2" gc3_board_allow "$1" "$3" >/dev/null 2>&1 && echo accept || echo reject; }
+R=$(mkroot ev330_f); : > "$R/etc/config/isp_sc2331_a.conf"
+[ "$(realallow full "$R" ev330)" = accept ] && { pass=$((pass+1)); echo "ok   full ev330 on real-EV330 fs -> accept"; } || { fail=$((fail+1)); echo "FAIL full on real EV330"; }
+R=$(mkroot av130_f); : > "$R/usr/modules/sensor_gc20c3.ko"
+[ "$(realallow full "$R" ev330)" = reject ] && { pass=$((pass+1)); echo "ok   full ev330 on real-AV130 fs -> reject"; } || { fail=$((fail+1)); echo "FAIL full on real AV130 not rejected"; }
+R=$(mkroot unk_f)
+[ "$(realallow full "$R" ev330)" = reject ] && { pass=$((pass+1)); echo "ok   full ev330 on unknown fs -> reject"; } || { fail=$((fail+1)); echo "FAIL full on unknown not rejected"; }
+
 echo "-----"
 echo "board-guard: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

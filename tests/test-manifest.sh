@@ -68,6 +68,46 @@ cp -r "$WORK/u_rootfs" "$WORK/u_tgt"
 sed -i 's/^target=rootfs/target=weird/' "$WORK/u_tgt/manifest"
 want reject "$WORK/u_tgt" "unknown target"
 
+# missing target field
+cp -r "$WORK/u_rootfs" "$WORK/u_notgt"
+grep -v '^target=' "$WORK/u_notgt/manifest" > "$WORK/u_notgt/m2"; mv "$WORK/u_notgt/m2" "$WORK/u_notgt/manifest"
+want reject "$WORK/u_notgt" "missing target field"
+
+# missing image field
+cp -r "$WORK/u_rootfs" "$WORK/u_noimg"
+grep -v '^image=' "$WORK/u_noimg/manifest" > "$WORK/u_noimg/m2"; mv "$WORK/u_noimg/m2" "$WORK/u_noimg/manifest"
+want reject "$WORK/u_noimg" "missing image field"
+
+# image is a symlink, not a regular file
+cp -r "$WORK/u_rootfs" "$WORK/u_sym"
+rm -f "$WORK/u_sym/root.sqsh4"; ln -s /etc/passwd "$WORK/u_sym/root.sqsh4"
+want reject "$WORK/u_sym" "image is a symlink"
+
+# a sub-directory inside the package
+cp -r "$WORK/u_rootfs" "$WORK/u_dir"
+mkdir -p "$WORK/u_dir/sub"
+want reject "$WORK/u_dir" "sub-directory in package"
+
+# CRLF line endings must be tolerated (values are stripped with tr), not break parsing
+cp -r "$WORK/u_rootfs" "$WORK/u_crlf"
+sed 's/$/\r/' "$WORK/u_rootfs/manifest" > "$WORK/u_crlf/manifest"
+want accept "$WORK/u_crlf" "CRLF line endings tolerated"
+# a newline-smuggled extra key must be caught as an unexpected key
+cp -r "$WORK/u_rootfs" "$WORK/u_inj"
+printf 'board=any\nevil=1\n' >> "$WORK/u_inj/manifest"
+want reject "$WORK/u_inj" "smuggled extra key rejected"
+
+# ---- tar name pre-scan (gc3_tar_safe) ----
+( cd "$WORK" && tar cf good.tar -C u_rootfs manifest SHA256SUMS root.sqsh4 )
+if gc3_tar_safe "$WORK/good.tar" >/dev/null 2>&1; then pass=$((pass+1)); echo "ok   tar prescan: clean tar accepted"; else fail=$((fail+1)); echo "FAIL tar prescan clean"; fi
+# tar with a traversal entry
+mkdir -p "$WORK/evil"; : > "$WORK/evil/manifest"; : > "$WORK/evil/root.sqsh4"; : > "$WORK/evil/SHA256SUMS"
+( cd "$WORK/evil" && tar cf "$WORK/trav.tar" manifest SHA256SUMS root.sqsh4 ../evil/root.sqsh4 2>/dev/null )
+if gc3_tar_safe "$WORK/trav.tar" >/dev/null 2>&1; then fail=$((fail+1)); echo "FAIL tar prescan traversal accepted"; else pass=$((pass+1)); echo "ok   tar prescan: traversal entry rejected"; fi
+# tar with a sub-directory entry
+( cd "$WORK/u_rootfs" && mkdir -p sub && : > sub/x && tar cf "$WORK/subdir.tar" manifest SHA256SUMS root.sqsh4 sub && rm -rf sub )
+if gc3_tar_safe "$WORK/subdir.tar" >/dev/null 2>&1; then fail=$((fail+1)); echo "FAIL tar prescan subdir accepted"; else pass=$((pass+1)); echo "ok   tar prescan: sub-directory rejected"; fi
+
 # packager writes the board tag we expect
 if grep -q '^board=ev330$' "$WORK/u_full/manifest"; then
     pass=$((pass+1)); echo "ok   packager writes board=ev330 for full"

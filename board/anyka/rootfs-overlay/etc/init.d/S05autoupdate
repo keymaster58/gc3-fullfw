@@ -34,15 +34,22 @@ log() { echo "autoupdate: $*" | $BB tee -a "$LOG"; }
 # a sourceable unit so they can be unit-tested on a host.
 # shellcheck source=board/anyka/rootfs-overlay/etc/gc3-board-guard.sh disable=SC1091
 [ -f /etc/gc3-board-guard.sh ] && . /etc/gc3-board-guard.sh
-# guard <target> <board> -> 0 accept / 1 reject; logs the reason. If the guard
-# unit is somehow missing, fail safe: reject "full", allow board-neutral images.
+# FAIL-CLOSED: the guard unit must be present and provide all three functions.
+# If it is missing, truncated or un-loadable, EVERY update (rootfs/app/full) is
+# refused — there is no path that flashes without board + manifest validation.
+GUARD_OK=0
+if command -v gc3_detect_board   >/dev/null 2>&1 \
+   && command -v gc3_board_allow    >/dev/null 2>&1 \
+   && command -v gc3_manifest_check >/dev/null 2>&1 \
+   && command -v gc3_tar_safe       >/dev/null 2>&1; then
+  GUARD_OK=1
+fi
+# guard <target> <board> -> 0 accept / 1 reject; logs the reason.
 guard() {
-  if command -v gc3_board_allow >/dev/null 2>&1; then
-    _r=$(gc3_board_allow "$1" "$2"); _rc=$?
-    log "board guard ($1, board='${2:-none}'): $_r"
-    return $_rc
-  fi
-  case "$1" in full) log "board guard unit missing — refusing full update"; return 1 ;; *) return 0 ;; esac
+  [ "$GUARD_OK" = 1 ] || { log "FAIL-CLOSED: board-guard unit unavailable — refusing $1 update"; return 1; }
+  _r=$(gc3_board_allow "$1" "$2"); _rc=$?
+  log "board guard ($1, board='${2:-none}'): $_r"
+  return $_rc
 }
 
 # ---- status LED feedback (red_led + blue_led; blue_led is physically WHITE) --
@@ -81,6 +88,10 @@ if [ -f "$PKG" ]; then
   P=$SD/.pkg
   $BB rm -rf "$P"; $BB mkdir -p "$P"
   pkg_reject() { log "package: $1, rejecting"; $BB mv "$PKG" "$PKG.bad"; $BB rm -rf "$P"; $BB sync; $BB umount $SD; exit 0; }
+  # FAIL-CLOSED: no guard unit -> no update of any kind.
+  [ "$GUARD_OK" = 1 ] || pkg_reject "FAIL-CLOSED: board-guard unit unavailable"
+  # tar name pre-scan BEFORE extraction: block traversal / sub-dirs / surprises
+  treason=$(gc3_tar_safe "$PKG"); [ $? -eq 0 ] || pkg_reject "unsafe tar: $treason"
   ( cd "$P" && $BB tar xf "$PKG" ) 2>>"$LOG" || pkg_reject "cannot unpack tar"
   [ -f "$P/SHA256SUMS" ] || pkg_reject "no SHA256SUMS"
   [ -f "$P/manifest" ]   || pkg_reject "no manifest"
@@ -88,12 +99,10 @@ if [ -f "$PKG" ]; then
 
   # structural/consistency validation (sourced unit, unit-tested on host):
   # only expected keys, no duplicates, format=1, image name matches target,
-  # no stray files, and SHA256SUMS covers the image actually flashed.
-  if command -v gc3_manifest_check >/dev/null 2>&1; then
-    mreason=$(gc3_manifest_check "$P"); mrc=$?
-    log "manifest: $mreason"
-    [ "$mrc" -eq 0 ] || pkg_reject "manifest validation failed"
-  fi
+  # no stray/symlink/dir entries, and SHA256SUMS covers the flashed image.
+  mreason=$(gc3_manifest_check "$P"); mrc=$?
+  log "manifest: $mreason"
+  [ "$mrc" -eq 0 ] || pkg_reject "manifest validation failed"
 
   tgt=$($BB sed -n 's/^target=//p'  "$P/manifest" | $BB head -1 | $BB tr -d '\r\n ')
   ver=$($BB sed -n 's/^version=//p' "$P/manifest" | $BB head -1 | $BB tr -d '\r\n')
@@ -122,6 +131,8 @@ fi
 # ---------------------------------------------------------------------------
 if [ -f "$APP" ]; then
   log "=== APP update $($BB date) ==="
+  # fail-closed + board guard (app is board-neutral -> board="")
+  guard app "" || { $BB mv "$APP" "$APP.bad"; $BB sync; $BB umount $SD 2>/dev/null; exit 0; }
   if [ -f "$APP.md5" ]; then
     (cd "$SD" && $BB md5sum -c app.sqsh4.md5 >/dev/null 2>&1) || {
       log "app md5 mismatch, rejecting"; $BB mv "$APP" "$APP.bad"; $BB sync; exit 0; }
@@ -158,6 +169,8 @@ fi
 ROOT=$SD/root.sqsh4
 if [ -f "$ROOT" ]; then
   log "=== ROOTFS update $($BB date) ==="
+  # fail-closed + board guard (rootfs is board-neutral -> board="")
+  guard rootfs "" || { $BB mv "$ROOT" "$ROOT.bad"; $BB sync; $BB umount $SD 2>/dev/null; exit 0; }
   if [ -f "$ROOT.md5" ]; then
     (cd "$SD" && $BB md5sum -c root.sqsh4.md5 >/dev/null 2>&1) || {
       log "rootfs md5 mismatch, rejecting"; $BB mv "$ROOT" "$ROOT.bad"; $BB sync; exit 0; }

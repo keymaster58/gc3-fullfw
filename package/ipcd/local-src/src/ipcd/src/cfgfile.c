@@ -387,7 +387,8 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         recorder_get_cont(), recorder_get_cont_seg(),
         motion_get_armed());
 
-    /* NAS / FTP upload (nas.c) */
+    /* NAS / FTP upload (nas.c) — persist from one atomic snapshot */
+    nas_info_t ni; nas_get_info(&ni);
     fprintf(f,
         "nas_enable    = %d\n"
         "nas_host      = %s\n"
@@ -397,9 +398,9 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         "nas_dir       = %s\n"
         "nas_motion    = %d\n"
         "nas_cont      = %d\n",
-        nas_get_enable(), nas_get_host(), nas_get_port(),
-        nas_get_user(), nas_get_pass(), nas_get_dir(),
-        nas_get_motion(), nas_get_cont());
+        ni.enable, ni.host, ni.port,
+        ni.user, ni.pass, ni.dir,
+        ni.motion, ni.cont);
 
     /* OSD timestamp (osd.c) */
     fprintf(f,

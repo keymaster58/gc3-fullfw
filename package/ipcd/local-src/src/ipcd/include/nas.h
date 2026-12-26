@@ -20,17 +20,18 @@ void nas_set_dir(const char *d);     /* remote directory to store into */
 void nas_set_motion(int on);         /* upload motion clips */
 void nas_set_cont(int on);           /* upload continuous segments */
 
-int          nas_get_enable(void);
-const char  *nas_get_host(void);
-int          nas_get_port(void);
-const char  *nas_get_user(void);
-const char  *nas_get_pass(void);
-const char  *nas_get_dir(void);
-int          nas_get_motion(void);
-int          nas_get_cont(void);
+/* Thread-safe snapshot of the whole NAS config + status. Callers read a
+ * private copy under the lock instead of dereferencing mutable globals, so a
+ * concurrent WebUI change can never tear a value the FTP thread (or the JSON
+ * builder) is reading. pass is included for config persistence only; never
+ * emit it — use has_pass. */
+typedef struct {
+    int           enable, port, motion, cont, connected;
+    int           has_pass;
+    unsigned long uploaded;
+    char          host[64], user[64], pass[64], dir[128], status[96];
+} nas_info_t;
 
-int          nas_connected(void);    /* last upload cycle reached the server */
-const char  *nas_status(void);       /* short human status for the UI */
-unsigned long nas_uploaded(void);    /* count of files uploaded this run */
+void nas_get_info(nas_info_t *out);
 
 #endif /* NAS_H */

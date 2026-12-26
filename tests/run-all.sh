@@ -13,6 +13,10 @@ echo "== update manifest validation =="
 sh "$HERE/test-manifest.sh" || rc=1
 echo
 
+echo "== fail-closed update contract =="
+sh "$HERE/test-failclosed.sh" || rc=1
+echo
+
 echo "== json_escape (C unit) =="
 CC=${CC:-cc}
 BIN=$(mktemp)

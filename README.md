@@ -91,6 +91,12 @@ sha256 and the target partition; the camera verifies the sha256, flashes only
 its ROOTFS with read-back verify, keeps your settings, and reboots. The running
 version is shown on the web UI **Stats** page.
 
+Updates are board-checked and validated before any write: a full (kernel) image
+for one board is refused on the other, packages are structurally validated, and
+if the guard is ever missing the updater fails closed (refuses every update).
+Network storage uses plain FTP (LAN-only; the FTP password is stored in clear
+text like the Wi-Fi/MQTT ones). See **[docs/07-security.md](docs/07-security.md)**.
+
 Full details: **[docs/UPDATE.md](docs/UPDATE.md)**.
 
 ## Home Assistant

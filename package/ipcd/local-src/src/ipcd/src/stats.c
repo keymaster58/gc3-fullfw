@@ -32,6 +32,7 @@
 #include <sys/stat.h>
 
 #include "ipcd.h"
+#include "jsonesc.h"
 
 /* ---------------------------------------------------------------- */
 /* Live counters — written by stream_worker on every frame          */
@@ -329,6 +330,7 @@ size_t stats_to_json(char *buf, size_t cap)
     /* Top-level scalars + per-stream config & rates. The history
      * arrays we emit by hand because snprintf into a single
      * format string with 240 numbers is gross. */
+    char e_ssid[160]; json_escape(e_ssid, sizeof(e_ssid), s.ssid);
     int n = snprintf(buf, cap,
         "{"
         "\"version\":\"%s\","
@@ -344,7 +346,7 @@ size_t stats_to_json(char *buf, size_t cap)
         "\"ir_luma\":%u,"
         "\"streams\":[",
         IPCD_VERSION,
-        s.state_name, s.ssid, s.ip, s.configured,
+        s.state_name, e_ssid, s.ip, s.configured,
         s.uptime_s, s.rss_kb, s.rtsp_clients,
         s.ir_mode, s.ir_level, s.ir_luma);
     if (n < 0 || (size_t)n >= cap) return 0;

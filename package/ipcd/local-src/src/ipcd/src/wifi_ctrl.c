@@ -32,6 +32,7 @@
 #include <net/if.h>
 
 #include "ipcd.h"
+#include "jsonesc.h"
 
 /* ---------------------------------------------------------------- */
 /* small helpers                                                    */
@@ -585,13 +586,9 @@ int wifi_sta_scan(char *json_out, size_t cap)
 
             if (ssid[0]) {
                 if (!first && o + 2 < cap) json_out[o++] = ',';
-                /* JSON-escape ssid: just escape backslash and dquote */
-                char esc[128]; size_t eo = 0;
-                for (size_t i = 0; ssid[i] && eo + 2 < sizeof(esc); i++) {
-                    if (ssid[i] == '"' || ssid[i] == '\\') esc[eo++] = '\\';
-                    esc[eo++] = ssid[i];
-                }
-                esc[eo] = 0;
+                /* Full JSON escaping (quotes, backslashes AND control chars):
+                 * SSIDs come from nearby APs and are attacker-controlled. */
+                char esc[160]; json_escape(esc, sizeof(esc), ssid);
                 int w = snprintf(json_out + o, cap - o,
                     "{\"ssid\":\"%s\",\"bssid\":\"%s\",\"sig\":%d,\"sec\":%d}",
                     esc, bssid, sig, sec);

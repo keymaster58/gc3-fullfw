@@ -1033,21 +1033,23 @@ static void handle_conn(int fd)
     }
     else if (is_get && !strcmp(path, "/api/nas/config")) {
         char json[640];
-        /* password is never echoed back; the UI shows a placeholder and only
-         * sends a new value when the field is changed. Free-text fields are
+        /* Atomic snapshot — no mutable globals read while building the JSON.
+         * The password is never echoed back; the UI shows a placeholder and
+         * only sends a new value when the field changes. Free-text fields are
          * JSON-escaped so a quote/newline can't break the response. */
+        nas_info_t ni; nas_get_info(&ni);
         char eh[160], eu[160], ed[320], es[160];
-        json_escape(eh, sizeof(eh), nas_get_host());
-        json_escape(eu, sizeof(eu), nas_get_user());
-        json_escape(ed, sizeof(ed), nas_get_dir());
-        json_escape(es, sizeof(es), nas_status());
+        json_escape(eh, sizeof(eh), ni.host);
+        json_escape(eu, sizeof(eu), ni.user);
+        json_escape(ed, sizeof(ed), ni.dir);
+        json_escape(es, sizeof(es), ni.status);
         snprintf(json, sizeof(json),
                  "{\"enable\":%d,\"host\":\"%s\",\"port\":%d,\"user\":\"%s\","
                  "\"dir\":\"%s\",\"has_pass\":%d,\"motion\":%d,\"cont\":%d,"
                  "\"connected\":%d,\"uploaded\":%lu,\"status\":\"%s\"}",
-                 nas_get_enable(), eh, nas_get_port(), eu,
-                 ed, nas_get_pass()[0] ? 1 : 0, nas_get_motion(), nas_get_cont(),
-                 nas_connected(), nas_uploaded(), es);
+                 ni.enable, eh, ni.port, eu,
+                 ed, ni.has_pass, ni.motion, ni.cont,
+                 ni.connected, ni.uploaded, es);
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/nas/config")) {

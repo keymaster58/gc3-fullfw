@@ -74,17 +74,22 @@ void nas_set_dir(const char *d){ pthread_mutex_lock(&g_l); san_cfg(g_dir,sizeof(
 void nas_set_motion(int on){ pthread_mutex_lock(&g_l); g_motion=on?1:0; pthread_mutex_unlock(&g_l); }
 void nas_set_cont(int on){ pthread_mutex_lock(&g_l); g_cont=on?1:0; pthread_mutex_unlock(&g_l); }
 
-int          nas_get_enable(void){ return g_enable; }
-const char  *nas_get_host(void){ return g_host; }
-int          nas_get_port(void){ return g_port; }
-const char  *nas_get_user(void){ return g_user; }
-const char  *nas_get_pass(void){ return g_pass; }
-const char  *nas_get_dir(void){ return g_dir; }
-int          nas_get_motion(void){ return g_motion; }
-int          nas_get_cont(void){ return g_cont; }
-int          nas_connected(void){ return g_connected; }
-const char  *nas_status(void){ return g_status; }
-unsigned long nas_uploaded(void){ return g_uploaded; }
+void nas_get_info(nas_info_t *o)
+{
+    if (!o) return;
+    pthread_mutex_lock(&g_l);
+    o->enable = g_enable; o->port = g_port; o->motion = g_motion; o->cont = g_cont;
+    snprintf(o->host, sizeof(o->host), "%s", g_host);
+    snprintf(o->user, sizeof(o->user), "%s", g_user);
+    snprintf(o->pass, sizeof(o->pass), "%s", g_pass);
+    snprintf(o->dir,  sizeof(o->dir),  "%s", g_dir);
+    snprintf(o->status, sizeof(o->status), "%s", g_status);
+    o->has_pass = g_pass[0] ? 1 : 0;
+    pthread_mutex_unlock(&g_l);
+    /* these are plain ints / updated atomically; read outside the lock */
+    o->connected = g_connected;
+    o->uploaded  = g_uploaded;
+}
 
 /* ---- tiny FTP client ---- */
 
@@ -253,6 +258,23 @@ static int ftp_probe(const char *host, int port, const char *user, const char *p
 
 /* ---- scan + upload ---- */
 
+/* A clip name is safe to put in an FTP STOR iff it is a bare basename of
+ * [0-9A-Za-z._-], contains no "..", and ends in ".ts". Defense in depth: names
+ * come from our own recording dirs, but validating before STOR rules out CR/LF
+ * or path tricks reaching the FTP command even if a stray file appears. */
+static int nas_name_ok(const char *n) {
+    size_t l = n ? strlen(n) : 0;
+    if (l < 4 || l > 64) return 0;
+    if (strcmp(n + l - 3, ".ts") != 0) return 0;
+    if (strstr(n, "..")) return 0;
+    for (size_t i = 0; i < l; i++) {
+        char c = n[i];
+        if (!((c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='.'||c=='_'||c=='-'))
+            return 0;
+    }
+    return 1;
+}
+
 /* Local path of a clip, by category prefix (cont-* under cont/, else motion/). */
 static void clip_path(const char *name, char *out, size_t sz) {
     const char *sub = (strncmp(name, "cont-", 5) == 0) ? CONT_DIR : MOTION_DIR;
@@ -318,6 +340,7 @@ static void *nas_loop(void *arg) {
             while ((e = readdir(d))) {
                 size_t l = strlen(e->d_name);
                 if (l < 4 || strcmp(e->d_name + l - 3, ".ts") != 0) continue;
+                if (!nas_name_ok(e->d_name)) continue;   /* skip unsafe names */
                 if (is_uploaded(e->d_name)) continue;
 
                 char path[200]; snprintf(path, sizeof(path), "%s/%s", dirs[di], e->d_name);
