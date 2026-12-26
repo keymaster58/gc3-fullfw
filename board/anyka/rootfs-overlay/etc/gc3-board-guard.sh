@@ -55,18 +55,16 @@ gc3_board_allow() {
           *)           echo "$gba_t invalid board '$gba_b': reject"; return 1 ;;
         esac ;;
       full)
-        # board-specific (contains a KERNEL): require a valid tag that matches
-        # positively-identified hardware. Missing tag, 'any', unknown hw, or a
-        # mismatch are all rejected.
-        case "$gba_b" in
-          ev330|av130) ;;
-          "")          echo "full update without board tag: reject"; return 1 ;;
-          any)         echo "full update board=any (must be board-specific): reject"; return 1 ;;
-          *)           echo "full update invalid board '$gba_b': reject"; return 1 ;;
-        esac
-        if [ "$gba_d" = unknown ]; then echo "full board=$gba_b but hw board could not be identified: reject"; return 1; fi
-        if [ "$gba_b" = "$gba_d" ]; then echo "full board=$gba_b matches hw=$gba_d: accept"; return 0
-        else echo "full board=$gba_b on hw=$gba_d: reject (cross-flash guard)"; return 1; fi ;;
+        # A "full" image contains a KERNEL. GC3-FullFW ships only ONE kernel —
+        # the EV330 kernel; AV130 keeps its stock kernel and is never kernel-
+        # flashed. So a full update is EV330-ONLY: any other board tag (av130,
+        # any, empty, bogus) is refused outright. This is the invariant that
+        # makes a hand-edited manifest harmless — mislabelling an EV330 full as
+        # 'av130' cannot flash it on an AV130, because full+av130 is rejected
+        # regardless of the detected hardware.
+        [ "$gba_b" = ev330 ] || { echo "full board='${gba_b:-none}' invalid — full is EV330-only: reject"; return 1; }
+        if [ "$gba_d" = ev330 ]; then echo "full (EV330 kernel) on hw=ev330: accept"; return 0; fi
+        echo "full (EV330 kernel) on hw=$gba_d: reject (cross-flash guard)"; return 1 ;;
       *) echo "unknown target '$gba_t': reject"; return 1 ;;
     esac
 }

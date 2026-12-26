@@ -17,6 +17,10 @@ echo "== fail-closed update contract =="
 sh "$HERE/test-failclosed.sh" || rc=1
 echo
 
+echo "== packager target<->board rules =="
+sh "$HERE/test-packager.sh" || rc=1
+echo
+
 echo "== json_escape (C unit) =="
 CC=${CC:-cc}
 BIN=$(mktemp)

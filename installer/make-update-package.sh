@@ -29,12 +29,29 @@ case "$TGT" in
 esac
 
 # Board tag for the cross-flash guard in S05autoupdate. Override with BOARD=.
-# The ROOTFS is board-neutral (both ipcd builds, chosen at boot) -> any.
-# A KERNEL/full image is the EV330 kernel -> ev330 (refused on AV130).
+# Safe target<->board combinations are ENFORCED here (and again by the guard on
+# the camera, which does not trust this field):
+#   full        -> EV330 ONLY. A full image carries the EV330 kernel; there is
+#                  no AV130 full image (AV130 keeps its stock kernel), so an
+#                  'av130' or 'any' full would be a cross-flash brick hazard.
+#   rootfs/app  -> 'any' (board-neutral: one image serves both boards).
 if [ -z "${BOARD:-}" ]; then
   case "$TGT" in full) BOARD=ev330 ;; *) BOARD=any ;; esac
 fi
-case "$BOARD" in any|ev330|av130) ;; *) echo "BOARD must be any, ev330 or av130" >&2; exit 1 ;; esac
+case "$TGT" in
+  full)
+    if [ "$BOARD" != ev330 ]; then
+      echo "error: full images are EV330-only (a full image contains the EV330 kernel)." >&2
+      echo "       BOARD='$BOARD' is refused. There is no AV130 full image — the AV130" >&2
+      echo "       keeps its stock kernel; ship a 'rootfs' package (BOARD=any) instead." >&2
+      exit 1
+    fi ;;
+  rootfs|app)
+    if [ "$BOARD" != any ]; then
+      echo "error: '$TGT' images are board-neutral; BOARD must be 'any' (got '$BOARD')." >&2
+      exit 1
+    fi ;;
+esac
 
 [ -f "$IMG" ] || { echo "no such image: $IMG" >&2; exit 1; }
 SZ=$(wc -c < "$IMG")

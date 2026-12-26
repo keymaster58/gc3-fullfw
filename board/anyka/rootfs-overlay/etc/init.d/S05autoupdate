@@ -44,6 +44,7 @@ if command -v gc3_detect_board   >/dev/null 2>&1 \
    && command -v gc3_tar_safe       >/dev/null 2>&1; then
   GUARD_OK=1
 fi
+PKG_VALIDATED=0   # set to 1 only after a package passes full validation + guard
 # guard <target> <board> -> 0 accept / 1 reject; logs the reason.
 guard() {
   [ "$GUARD_OK" = 1 ] || { log "FAIL-CLOSED: board-guard unit unavailable — refusing $1 update"; return 1; }
@@ -119,6 +120,7 @@ if [ -f "$PKG" ]; then
   # cross-flash guard BEFORE anything is written
   guard "$tgt" "$brd" || pkg_reject "board check failed for target=$tgt board=${brd:-none}"
   PKG_BOARD=$brd          # remembered for the full block we fall through into
+  PKG_VALIDATED=1         # this image came from a fully-validated package
   $BB mv "$P/$exp" "$SD/$exp"
   $BB rm -rf "$P"
   $BB mv "$PKG" "$PKG.done"
@@ -232,9 +234,15 @@ fi
 # ---------------------------------------------------------------------------
 if [ -f "$FULL" ]; then
   log "=== full update $($BB date) ==="
-  # cross-flash guard BEFORE any write. A packaged full carries its board tag
-  # (PKG_BOARD, set above); a bare autoupdate-full.bin is our EV330 kernel.
-  guard full "${PKG_BOARD:-ev330}" || {
+  # A bare autoupdate-full.bin (dropped directly, no package) is REFUSED: a full
+  # image carries the EV330 kernel and must arrive as an update.gc3fw package so
+  # its board tag, sha256 and structure are validated first. Only the package
+  # path above (which sets PKG_VALIDATED) may reach the flash below.
+  [ "$PKG_VALIDATED" = 1 ] || {
+    log "full: bare image without a validated package — refusing (deliver full updates as update.gc3fw)"
+    $BB mv "$FULL" "$FULL.bad"; $BB sync; $BB umount $SD 2>/dev/null; exit 0; }
+  # cross-flash guard BEFORE any write (full is EV330-only, must match hardware)
+  guard full "$PKG_BOARD" || {
     log "full: board guard rejected — not flashing"; $BB mv "$FULL" "$FULL.bad"; $BB sync; $BB umount $SD 2>/dev/null; exit 0; }
   [ "$($BB wc -c < "$FULL")" -eq 8388608 ] || {
     log "full: bad size, rejecting"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }

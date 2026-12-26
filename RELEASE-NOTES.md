@@ -30,9 +30,17 @@
 
 ### Hardening in 1.6.0
 
+- **`full` updates are EV330-only (brick-proofing):** a full image contains the
+  EV330 kernel and there is no AV130 full image. The guard accepts `full` only
+  when tagged `ev330` *and* running on EV330 hardware; `full` tagged `av130`,
+  `any` or empty is refused outright — so a hand-edited manifest can't label an
+  EV330 full as `av130` and brick an AV130. `make-update-package.sh` likewise
+  refuses to build anything but `full`+`ev330` and `rootfs`/`app`+`any`. A bare
+  `autoupdate-full.bin` without a validated package is refused entirely; AV130s
+  are updated with a board-neutral `rootfs` package (kernel untouched).
 - **Update cross-flash guard:** the boot-time updater (`S05autoupdate`) now
   refuses a `full` image whose board tag does not match the camera's detected
-  board — the EV330 kernel can no longer be written to an AV130 (or vice versa).
+  board — the EV330 kernel can no longer be written to an AV130.
   Packages are also validated structurally (expected keys only, no duplicates,
   `image=` matches the target, no stray files, and SHA256SUMS covers the image
   that is actually flashed). The board detection reuses the installer's signal.

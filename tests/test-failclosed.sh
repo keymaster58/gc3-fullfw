@@ -43,6 +43,11 @@ if grep -q 'if command -v gc3_manifest_check' "$S05"; then no "manifest validati
 grepq 'guard rootfs ""' && ok "bare ROOTFS update calls the guard" || no "bare ROOTFS bypasses guard"
 grepq 'guard app ""'    && ok "bare APP update calls the guard" || no "bare APP bypasses guard"
 grepq 'guard full '     && ok "full update calls the guard" || no "full bypasses guard"
+# bare autoupdate-full.bin (no validated package) must be refused
+grepq 'PKG_VALIDATED=0' && ok "S05 initialises PKG_VALIDATED=0" || no "no PKG_VALIDATED init"
+grepq 'PKG_VALIDATED=1' && ok "package path marks PKG_VALIDATED=1" || no "package path never validates"
+awk '/if \[ -f "\$FULL" \]/{f=1} f&&/PKG_VALIDATED.*=.*1.*\|\|/{found=1} f&&/guard full/{exit} END{exit !found}' "$S05" \
+  && ok "bare full refused unless PKG_VALIDATED=1" || no "bare full not gated by PKG_VALIDATED"
 
 echo "-----"
 echo "fail-closed: $pass passed, $fail failed"
