@@ -79,9 +79,29 @@
       <input type="number" id="pre" min="0" max="30" value="5"></div>
     <div class="row-input"><label for="post">Post-roll after motion stops (seconds)</label>
       <input type="number" id="post" min="0" max="120" value="15"></div>
+    <hr style="border:none;border-top:1px solid var(--line,#8883);margin:12px 0">
+    <div class="chk"><input type="checkbox" id="cont"><label for="cont">Continuous recording — record the whole timeline in rotating segments (plus any motion clips)</label></div>
+    <div class="row-input"><label for="cont_seg">Segment length (seconds)</label>
+      <input type="number" id="cont_seg" min="10" max="3600" value="300"></div>
     <div class="actions"><button class="btn primary" id="save" type="button">Save</button></div>
     <div id="msg"></div>
     <div class="sub" id="sdstatus" style="margin-top:8px"></div>
+  </div>
+
+  <div class="group">
+    <h2>Network storage (FTP)</h2>
+    <div class="sub">Finalized clips and continuous segments are mirrored to an FTP network share. Recording keeps running to the SD card even when the share is offline — files upload once it is reachable again.</div>
+    <div class="chk" style="margin-top:8px"><input type="checkbox" id="nas_enable"><label for="nas_enable">Upload recordings to network storage</label></div>
+    <div class="row-input"><label for="nas_host">Server (host or IP)</label><input type="text" id="nas_host" placeholder="192.168.1.10"></div>
+    <div class="row-input"><label for="nas_port">Port</label><input type="number" id="nas_port" min="1" max="65535" value="21"></div>
+    <div class="row-input"><label for="nas_user">Username</label><input type="text" id="nas_user" placeholder="cam" autocomplete="off"></div>
+    <div class="row-input"><label for="nas_pass">Password</label><input type="password" id="nas_pass" placeholder="(unchanged)" autocomplete="new-password"></div>
+    <div class="row-input"><label for="nas_dir">Remote folder</label><input type="text" id="nas_dir" placeholder="cam1"></div>
+    <div class="chk"><input type="checkbox" id="nas_motion"><label for="nas_motion">Upload motion clips</label></div>
+    <div class="chk"><input type="checkbox" id="nas_cont"><label for="nas_cont">Upload continuous segments</label></div>
+    <div class="actions"><button class="btn primary" id="nas_save" type="button">Save</button></div>
+    <div id="nas_msg"></div>
+    <div class="sub" id="nas_status" style="margin-top:8px"></div>
   </div>
 
   <div class="group">
@@ -91,8 +111,11 @@
   </div>
 
   <div class="group">
-    <h2>Clips <span id="count" style="color:var(--muted);font-weight:400"></span></h2>
-    <div id="list"><div class="empty">Loading…</div></div>
+    <h2>Clips</h2>
+    <h3 style="margin:4px 0">Continuous <span id="count_cont" style="color:var(--muted);font-weight:400"></span></h3>
+    <div id="list_cont"><div class="empty">Loading…</div></div>
+    <h3 style="margin:16px 0 4px">Motion <span id="count_motion" style="color:var(--muted);font-weight:400"></span></h3>
+    <div id="list_motion"><div class="empty">Loading…</div></div>
   </div>
 </div>
 
@@ -132,35 +155,44 @@
       .then(function(r){return r.json();}).then(function(){ load(); });
   }
 
+  function renderList(el, items){
+    if(!items.length){ el.innerHTML='<div class="empty">None yet.</div>'; return; }
+    el.innerHTML='';
+    items.forEach(function(c){
+      var row=document.createElement('div'); row.className='clip';
+      var meta=document.createElement('div'); meta.className='meta';
+      meta.innerHTML='<div class="n">'+c.name+'</div><div class="s">'+fmtSize(c.size)+' · '+fmtTime(c.mtime)+'</div>';
+      var bPlay=document.createElement('button'); bPlay.textContent='Play'; bPlay.onclick=function(){play(c.name);};
+      var aDl=document.createElement('a'); aDl.className='act'; aDl.textContent='Download'; aDl.href='/rec/'+c.name; aDl.setAttribute('download','');
+      var bDel=document.createElement('button'); bDel.textContent='Delete'; bDel.onclick=function(){del(c.name);};
+      row.appendChild(meta); row.appendChild(bPlay); row.appendChild(aDl); row.appendChild(bDel);
+      el.appendChild(row);
+    });
+  }
   function load(){
     fetch('/api/rec/list').then(function(r){return r.json();}).then(function(a){
       a.sort(function(x,y){ return y.name.localeCompare(x.name); });  // newest first
-      $('count').textContent = a.length ? '('+a.length+')' : '';
-      var el=$('list');
-      if(!a.length){ el.innerHTML='<div class="empty">No clips yet.</div>'; return; }
-      el.innerHTML='';
-      a.forEach(function(c){
-        var row=document.createElement('div'); row.className='clip';
-        var meta=document.createElement('div'); meta.className='meta';
-        meta.innerHTML='<div class="n">'+c.name+'</div><div class="s">'+fmtSize(c.size)+' · '+fmtTime(c.mtime)+'</div>';
-        var bPlay=document.createElement('button'); bPlay.textContent='Play'; bPlay.onclick=function(){play(c.name);};
-        var aDl=document.createElement('a'); aDl.className='act'; aDl.textContent='Download'; aDl.href='/rec/'+c.name; aDl.setAttribute('download','');
-        var bDel=document.createElement('button'); bDel.textContent='Delete'; bDel.onclick=function(){del(c.name);};
-        row.appendChild(meta); row.appendChild(bPlay); row.appendChild(aDl); row.appendChild(bDel);
-        el.appendChild(row);
-      });
-    }).catch(function(){ $('list').innerHTML='<div class="empty">Could not load clips.</div>'; });
+      var cont=a.filter(function(c){return c.cat==='cont';});
+      var mo=a.filter(function(c){return c.cat!=='cont';});
+      $('count_cont').textContent = cont.length ? '('+cont.length+')' : '';
+      $('count_motion').textContent = mo.length ? '('+mo.length+')' : '';
+      renderList($('list_cont'), cont);
+      renderList($('list_motion'), mo);
+    }).catch(function(){ $('list_cont').innerHTML=$('list_motion').innerHTML='<div class="empty">Could not load clips.</div>'; });
   }
 
   function applyCfg(d){
     $('enable').checked=!!d.enable; $('pre').value=d.pre; $('post').value=d.post;
     $('audio').checked=!!d.audio;
+    $('cont').checked=!!d.cont; $('cont_seg').value=d.cont_seg;
   }
   var prevSd=null;
   function renderStatus(d){
-    var s=$('sdstatus'); var rec=d.recording?' · <span style="color:var(--err)">● recording</span>':'';
+    var s=$('sdstatus');
+    var rec=d.recording?' · <span style="color:var(--err)">● motion</span>':'';
+    var crec=d.cont_active?' · <span style="color:var(--err)">● continuous</span>':'';
     if(!d.sd){ s.innerHTML='<span style="color:var(--err)">No SD card — clips can\u2019t be saved.</span>'; }
-    else { var au=(d.audio&&d.recording)?(d.audio_active?' · 🔊 audio':' · 🔇 no audio'):''; s.innerHTML='SD: '+d.free_mb+' MB free'+rec+au; }
+    else { var au=((d.recording||d.cont_active))?(d.audio_active?' · 🔊 audio':(d.audio?' · 🔇 no audio':'')):''; s.innerHTML='SD: '+d.free_mb+' MB free'+rec+crec+au; }
     if(prevSd===false && d.sd){ load(); }   /* card came back -> refresh clips */
     prevSd=!!d.sd;
   }
@@ -171,8 +203,36 @@
     var p=new URLSearchParams();
     p.set('enable',$('enable').checked?'1':'0'); p.set('pre',$('pre').value); p.set('post',$('post').value);
     p.set('audio',$('audio').checked?'1':'0');
+    p.set('cont',$('cont').checked?'1':'0'); p.set('cont_seg',$('cont_seg').value);
     fetch('/api/rec/config',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
       .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; });
+  };
+
+  /* ---- network storage (FTP) ---- */
+  function applyNas(d){
+    $('nas_enable').checked=!!d.enable; $('nas_host').value=d.host||''; $('nas_port').value=d.port||21;
+    $('nas_user').value=d.user||''; $('nas_dir').value=d.dir||'';
+    $('nas_motion').checked=!!d.motion; $('nas_cont').checked=!!d.cont;
+    $('nas_pass').placeholder = d.has_pass ? '(unchanged)' : '(none set)';
+  }
+  function renderNas(d){
+    var s=$('nas_status');
+    if(!d.enable){ s.textContent='Upload off.'; return; }
+    var dot=d.connected?'<span style="color:var(--ok,#2a7)">● reachable</span>':'<span style="color:var(--err)">● not reachable</span>';
+    s.innerHTML=dot+' · '+d.uploaded+' uploaded · '+(d.status||'');
+  }
+  function loadNas(){ fetch('/api/nas/config').then(function(r){return r.json();}).then(function(d){ applyNas(d); renderNas(d); }).catch(function(){}); }
+  loadNas();
+  setInterval(function(){ fetch('/api/nas/config').then(function(r){return r.json();}).then(renderNas).catch(function(){}); }, 5000);
+  $('nas_save').onclick=function(){
+    var p=new URLSearchParams();
+    p.set('enable',$('nas_enable').checked?'1':'0');
+    p.set('host',$('nas_host').value); p.set('port',$('nas_port').value);
+    p.set('user',$('nas_user').value); p.set('dir',$('nas_dir').value);
+    if($('nas_pass').value!=='') p.set('pass',$('nas_pass').value);   /* only send when changed */
+    p.set('motion',$('nas_motion').checked?'1':'0'); p.set('cont',$('nas_cont').checked?'1':'0');
+    fetch('/api/nas/config',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+      .then(function(r){return r.json();}).then(function(){ var m=$('nas_msg'); m.className='ok'; m.textContent='Saved.'; $('nas_pass').value=''; loadNas(); });
   };
   load();
 </script>

@@ -38,6 +38,7 @@
 #include <sys/wait.h>
 
 #include "ipcd.h"
+#include "nas.h"
 
 /* IPCD_VERSION is defined in ipcd.h */
 
@@ -706,6 +707,7 @@ int main(int argc, char **argv)
     audio_in_init();
     isp_ctl_init();    /* live image controls: brightness/contrast/flip */
     osd_init();        /* on-screen date/time stamp (opt-in via osd_enable) */
+    nas_init();        /* FTP uploader for recordings -> network storage */
 
     /* HTTP server runs forever; serves the /api/ endpoints in any
      * state, the wifi config UI in AP mode, the stats/live UIs in

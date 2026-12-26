@@ -16,6 +16,8 @@
 
 #define REC_SD        "/tmp/sd"
 #define REC_DIR       "/tmp/sd/rec"
+#define MOTION_DIR    "/tmp/sd/rec/motion"   /* motion clips */
+#define CONT_DIR      "/tmp/sd/rec/cont"     /* continuous segments */
 #define Q_MAX         90             /* AUs buffered feed -> writer */
 #define RING_MAX      160            /* pre-roll ring capacity (AUs) */
 #define RING_BYTES    (4u*1024*1024) /* pre-roll ring byte cap */
@@ -28,6 +30,9 @@ typedef struct { uint8_t *buf; size_t len; int key; uint64_t ts_ns; } au_t;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_enable = 0, g_pre_s = 5, g_post_s = 15, g_fps = 15;
 static int g_audio = 1;          /* record an AAC audio track (toggle) */
+static int g_cont_enable = 0;    /* continuous (segmented) recording */
+static int g_cont_seg = 300;     /* continuous segment length, seconds */
+static volatile int g_cont_running = 0;  /* a continuous segment is open (UI) */
 
 /* ---- audio tap (from audio_in / ipcd.h) ---- */
 int  audio_in_aac_acquire(void);
@@ -77,10 +82,10 @@ static volatile int    g_recording = 0;       /* a clip is currently open */
 
 static int g_started = 0;
 
-/* per-clip audio state (writer thread only, except g_clip_audio_on which
- * close_clip reads to release the tap on every close path) */
-static uint64_t g_clip_base_ns = 0;   /* PTS origin for the open clip */
-static int      g_clip_audio_on = 0;  /* AAC tap acquired for this clip */
+/* Shared AAC tap state (writer thread only). The tap is held while any sink
+ * (motion or continuous) is open and recording audio, and released when none
+ * is — so the mic chain spins up/down once, not per sink. */
+static int g_aac_held = 0;
 
 #define MIN_OPEN_MB   8            /* refuse to start a clip below this free */
 
@@ -89,11 +94,16 @@ void recorder_set_enable(int on){ pthread_mutex_lock(&g_lock); g_enable = on?1:0
 void recorder_set_pre(int s){ if(s<0)s=0; if(s>30)s=30; pthread_mutex_lock(&g_lock); g_pre_s=s; pthread_mutex_unlock(&g_lock); }
 void recorder_set_post(int s){ if(s<0)s=0; if(s>120)s=120; pthread_mutex_lock(&g_lock); g_post_s=s; pthread_mutex_unlock(&g_lock); }
 void recorder_set_audio(int on){ pthread_mutex_lock(&g_lock); g_audio = on?1:0; pthread_mutex_unlock(&g_lock); }
+void recorder_set_cont(int on){ pthread_mutex_lock(&g_lock); g_cont_enable = on?1:0; pthread_mutex_unlock(&g_lock); }
+void recorder_set_cont_seg(int s){ if(s<10)s=10; if(s>3600)s=3600; pthread_mutex_lock(&g_lock); g_cont_seg=s; pthread_mutex_unlock(&g_lock); }
 int  recorder_get_enable(void){ return g_enable; }
 int  recorder_get_pre(void){ return g_pre_s; }
 int  recorder_get_post(void){ return g_post_s; }
 int  recorder_get_audio(void){ return g_audio; }
 int  recorder_audio_active(void){ return audio_in_aac_active(); }
+int  recorder_get_cont(void){ return g_cont_enable; }
+int  recorder_get_cont_seg(void){ return g_cont_seg; }
+int  recorder_cont_active(void){ return g_cont_running; }
 
 /* ---- feed from the capture loop (stream 0) ---- */
 void recorder_feed(const uint8_t *annexb, size_t len, int is_key)
@@ -196,46 +206,119 @@ int recorder_is_recording(void) { return g_recording; }
 
 /* Delete oldest clips until free space is above MIN_FREE_MB (names are
  * timestamped, so lexicographically smallest == oldest). */
-static void rotate_if_low(void)
+/* Find the oldest .ts (by mtime) across both category folders. Returns 0 and
+ * fills fullpath on success, -1 if none found. */
+static int oldest_clip(char *fullpath, size_t sz)
 {
-    for (int guard = 0; guard < 1000 && free_mb() < MIN_FREE_MB; guard++) {
-        DIR *d = opendir(REC_DIR);
-        if (!d) return;
-        char oldest[64]; oldest[0] = 0;
+    const char *dirs[2] = { MOTION_DIR, CONT_DIR };
+    time_t omt = 0; int have = 0;
+    for (int di = 0; di < 2; di++) {
+        DIR *d = opendir(dirs[di]);
+        if (!d) continue;
         struct dirent *e;
         while ((e = readdir(d))) {
             size_t l = strlen(e->d_name);
             if (l < 4 || strcmp(e->d_name + l - 3, ".ts") != 0) continue;
-            if (!oldest[0] || strcmp(e->d_name, oldest) < 0)
-                snprintf(oldest, sizeof(oldest), "%s", e->d_name);
+            char p[200]; struct stat st;
+            snprintf(p, sizeof(p), "%s/%s", dirs[di], e->d_name);
+            if (stat(p, &st) != 0) continue;
+            if (!have || st.st_mtime < omt) { omt = st.st_mtime; snprintf(fullpath, sz, "%s", p); have = 1; }
         }
         closedir(d);
-        if (!oldest[0]) return;              /* nothing to delete */
-        char path[128]; snprintf(path, sizeof(path), "%s/%s", REC_DIR, oldest);
+    }
+    return have ? 0 : -1;
+}
+
+static void rotate_if_low(void)
+{
+    /* Delete the oldest clip by mtime until free space is above MIN_FREE_MB, so
+     * motion clips and continuous segments rotate together chronologically. */
+    for (int guard = 0; guard < 2000 && free_mb() < MIN_FREE_MB; guard++) {
+        char path[200];
+        if (oldest_clip(path, sizeof(path)) != 0) return;   /* nothing to delete */
         if (unlink(path) != 0) return;
-        fprintf(stderr, "[rec] rotated out %s (low space)\n", oldest);
+        fprintf(stderr, "[rec] rotated out %s (low space)\n", path);
     }
 }
 
-/* Close the open clip. A normal close keeps the file; a clip that failed to
- * write (SD full / card pulled) or came out too small to hold real video is
- * deleted so we never leave an unusable/corrupt file behind. */
-static void close_clip(ts_mux **mux, char *path)
+/* ---- recording sinks ---- */
+/* A sink is one open .ts file being written. There are two: the motion clip
+ * (pre/post-roll around events) and the continuous segment (always-on, rotated
+ * every g_cont_seg seconds). Both consume the same AU feed and the same AAC
+ * audio frames; each keeps its own PTS origin so A/V stays in sync per file. */
+typedef struct {
+    ts_mux  *mux;
+    char     path[160];
+    uint64_t base_ns;      /* PTS origin (ts of this file's first AU) */
+    int      have_key;     /* a keyframe has been written */
+    int      audio_on;     /* this file's PMT advertises audio */
+    time_t   start;        /* wall-clock start (rotation / hard cap) */
+} sink_t;
+
+/* Ensure the shared AAC tap is held when we want audio; return 1 if audio is
+ * actually available (encoder up), 0 otherwise. */
+static int audio_tap_ensure(void)
 {
-    if (!*mux) return;
-    /* release the audio tap first so the mic chain can spin down */
-    if (g_clip_audio_on) { audio_in_aac_release(); g_clip_audio_on = 0; }
-    long n = ts_mux_close(*mux);
-    *mux = NULL;
+    if (!g_audio) return 0;
+    if (!g_aac_held) {
+        int a = audio_in_aac_acquire();
+        if (a == 0)      g_aac_held = 1;
+        else if (a > 0)  audio_in_aac_release();   /* acquired but encoder N/A */
+    }
+    return g_aac_held;
+}
+static void audio_tap_release_if_idle(int any_open)
+{
+    if (!any_open && g_aac_held) { audio_in_aac_release(); g_aac_held = 0; }
+}
+
+/* Open a sink file. want_audio advertises an AAC track in the PMT (before the
+ * first keyframe). Returns 0 on success. */
+static int sink_open(sink_t *s, const char *path, int fps, int want_audio)
+{
+    s->mux = ts_mux_open(path, fps);
+    if (!s->mux) { s->path[0] = 0; return -1; }
+    snprintf(s->path, sizeof(s->path), "%s", path);
+    s->have_key = 0; s->base_ns = 0; s->start = time(NULL); s->audio_on = 0;
+    if (want_audio && audio_tap_ensure()) { ts_mux_set_audio(s->mux, 8000, 1); s->audio_on = 1; }
+    return 0;
+}
+
+/* Close a sink; discard an unusable (write error / too-small) file. */
+static void sink_close(sink_t *s)
+{
+    if (!s->mux) return;
+    long n = ts_mux_close(s->mux);
+    s->mux = NULL;
     struct stat st;
-    if (path[0] && (n < 0 || (stat(path, &st) == 0 && st.st_size < 65536))) {
-        unlink(path);
+    if (s->path[0] && (n < 0 || (stat(s->path, &st) == 0 && st.st_size < 65536))) {
+        unlink(s->path);
         fprintf(stderr, "[rec] discarded unusable clip (%ld bytes)\n", n);
     } else {
-        fprintf(stderr, "[rec] clip closed (%ld bytes)\n", n);
+        fprintf(stderr, "[rec] clip closed %s (%ld bytes)\n", s->path, n);
     }
-    path[0] = 0;
-    g_recording = 0;
+    s->path[0] = 0; s->have_key = 0;
+}
+
+/* Write one video AU to a sink. Starts only at a keyframe so the file plays.
+ * Returns 0 on success (or skip), -1 on write error. */
+static int sink_vwrite(sink_t *s, const au_t *au)
+{
+    if (!s->mux) return 0;
+    if (!s->have_key && !au->key) return 0;          /* wait for a keyframe */
+    if (!s->have_key) s->base_ns = au->ts_ns;        /* first AU sets PTS origin */
+    if (ts_mux_write_video_pts(s->mux, au->buf, au->len, au->key,
+                               pts90(au->ts_ns, s->base_ns)) != 0)
+        return -1;
+    s->have_key = 1;
+    return 0;
+}
+
+/* Write one AAC frame to a sink (no-op unless it has audio + a key). */
+static int sink_awrite(sink_t *s, const uint8_t *adts, size_t len, uint64_t ts_ns)
+{
+    if (!s->mux || !s->have_key || !s->audio_on) return 0;
+    return ts_mux_write_audio_pts(s->mux, adts, len, pts90(ts_ns, s->base_ns));
 }
 
 /* ---- writer thread ---- */
@@ -246,10 +329,8 @@ static void *writer_loop(void *arg)
     int  rh = 0, rn = 0;
     size_t ring_bytes = 0;
 
-    ts_mux *mux = NULL;
-    time_t  rec_start = 0;
-    int     have_key = 0;       /* a keyframe has been written to the file */
-    char    cur_path[160] = ""; /* path of the open clip, for close/delete */
+    sink_t mo = {0};   /* motion clip */
+    sink_t co = {0};   /* continuous segment */
 
     for (;;) {
         /* dequeue one AU (ownership moves to us) */
@@ -262,11 +343,11 @@ static void *writer_loop(void *arg)
         int pre_s = recorder_get_pre();
         int fps   = g_fps;
         time_t now = time(NULL);
+        int ready = sd_ready();
 
         /* push into the pre-roll ring (ring owns the buffer now) */
         if (rn == RING_MAX) { ring_bytes -= ring[rh].len; free(ring[rh].buf); rh = (rh+1)%RING_MAX; rn--; }
         { int t = (rh+rn)%RING_MAX; ring[t] = au; rn++; ring_bytes += au.len; }
-        /* trim ring to the pre-roll window (by count and bytes) */
         int keep = pre_s * fps + fps;        /* +1s margin */
         if (keep > RING_MAX) keep = RING_MAX;
         while (rn > keep || ring_bytes > RING_BYTES) {
@@ -274,84 +355,76 @@ static void *writer_loop(void *arg)
             ring_bytes -= ring[rh].len; free(ring[rh].buf); rh = (rh+1)%RING_MAX; rn--;
         }
 
+        /* ================= continuous engine ================= */
+        if (g_cont_enable && ready) {
+            if (co.mux && au.key && (now - co.start >= g_cont_seg)) {
+                sink_close(&co);                 /* rotate at a keyframe */
+            }
+            if (!co.mux && au.key) {              /* open a new segment on a keyframe */
+                mkdir(REC_DIR, 0755); mkdir(CONT_DIR, 0755);
+                rotate_if_low();
+                if (free_mb() >= MIN_OPEN_MB) {
+                    struct tm lt; localtime_r(&now, &lt);
+                    char ts[24]; strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &lt);
+                    char p[200]; snprintf(p, sizeof(p), "%s/cont-%s.ts", CONT_DIR, ts);
+                    if (sink_open(&co, p, fps, 1) == 0)
+                        fprintf(stderr, "[rec] continuous segment started cont-%s.ts\n", ts);
+                }
+            }
+            if (co.mux && sink_vwrite(&co, &au) != 0) sink_close(&co);  /* SD full/pulled */
+        } else if (co.mux) {
+            sink_close(&co);
+        }
+        g_cont_running = (co.mux != NULL);
+
+        /* ================= motion engine ================= */
         /* stop (post-roll elapsed, or hard cap) */
-        if (mux && ((g_stop_deadline && now >= g_stop_deadline) ||
-                    (now - rec_start >= MAX_CLIP_S))) {
-            close_clip(&mux, cur_path); g_stop_deadline = 0; have_key = 0;
+        if (mo.mux && ((g_stop_deadline && now >= g_stop_deadline) ||
+                       (now - mo.start >= MAX_CLIP_S))) {
+            sink_close(&mo); g_stop_deadline = 0;
         }
 
         int dumped_ring = 0;
-        if (g_req_start && !mux && g_enable) {
+        if (g_req_start && !mo.mux && g_enable) {
             g_req_start = 0;
-            if (!sd_ready()) {
+            if (!ready) {
                 fprintf(stderr, "[rec] motion but no SD card\n");
             } else {
-                mkdir(REC_DIR, 0755);
+                mkdir(REC_DIR, 0755); mkdir(MOTION_DIR, 0755);
                 rotate_if_low();
                 if (free_mb() < MIN_OPEN_MB) {
                     fprintf(stderr, "[rec] SD full, nothing to rotate — clip skipped\n");
                 } else {
                     struct tm lt; localtime_r(&now, &lt);
-                    char ts[24];
-                    strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &lt);
-                    snprintf(cur_path, sizeof(cur_path), "%s/%s.ts", REC_DIR, ts);
-                    mux = ts_mux_open(cur_path, fps);
-                    if (!mux) {
-                        cur_path[0] = 0;
+                    char ts[24]; strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &lt);
+                    char p[200]; snprintf(p, sizeof(p), "%s/%s.ts", MOTION_DIR, ts);
+                    if (sink_open(&mo, p, fps, 1) != 0) {
                         fprintf(stderr, "[rec] cannot open clip file\n");
                     } else {
-                        rec_start = now; g_recording = 1; g_stop_deadline = 0; have_key = 0;
+                        g_stop_deadline = 0;
                         fprintf(stderr, "[rec] clip started %s.ts\n", ts);
-
-                        /* Acquire the AAC tap for this clip (best-effort). When
-                         * the encoder is available, advertise audio in the PMT
-                         * BEFORE the first keyframe emits PAT/PMT. If it isn't,
-                         * release right away and record video-only. */
-                        g_clip_audio_on = 0;
-                        if (g_audio) {
-                            int a = audio_in_aac_acquire();
-                            if (a == 0) { g_clip_audio_on = 1; ts_mux_set_audio(mux, 8000, 1); }
-                            else if (a > 0) { audio_in_aac_release(); }  /* encoder N/A */
-                        }
-
+                        /* dump the pre-roll ring from the first keyframe */
                         int werr = 0, start = -1;
-                        for (int i = 0; i < rn; i++) {
-                            int idx = (rh+i)%RING_MAX;
-                            if (ring[idx].key) { start = i; break; }
-                        }
+                        for (int i = 0; i < rn; i++) { int idx=(rh+i)%RING_MAX; if (ring[idx].key){start=i;break;} }
                         if (start >= 0) {
-                            g_clip_base_ns = ring[(rh+start)%RING_MAX].ts_ns;
                             for (int i = start; i < rn && !werr; i++) {
                                 int idx = (rh+i)%RING_MAX;
-                                if (ts_mux_write_video_pts(mux, ring[idx].buf, ring[idx].len,
-                                        ring[idx].key, pts90(ring[idx].ts_ns, g_clip_base_ns)) != 0)
-                                    werr = 1;
+                                if (sink_vwrite(&mo, &ring[idx]) != 0) werr = 1;
                             }
-                            have_key = 1;
                         }
                         dumped_ring = 1;     /* current AU already written via the ring */
-                        if (werr) { close_clip(&mux, cur_path); have_key = 0; }
+                        if (werr) sink_close(&mo);
                     }
                 }
             }
-        } else if (mux && !dumped_ring) {
-            /* live: only start writing at a keyframe so the file is playable */
-            if (have_key || au.key) {
-                if (!have_key) g_clip_base_ns = au.ts_ns;   /* first AU sets PTS origin */
-                if (ts_mux_write_video_pts(mux, au.buf, au.len, au.key,
-                                           pts90(au.ts_ns, g_clip_base_ns)) != 0) {
-                    close_clip(&mux, cur_path);   /* SD full / pulled mid-clip */
-                    have_key = 0;
-                } else {
-                    have_key = 1;
-                }
-            }
+        } else if (mo.mux && !dumped_ring) {
+            if (sink_vwrite(&mo, &au) != 0) sink_close(&mo);   /* SD full / pulled */
         }
+        g_recording = (mo.mux != NULL);
 
-        /* Interleave audio: write whatever AAC frames the pump has produced
-         * since last time. Gated on have_key so the clip base PTS is valid and
-         * PAT/PMT are already out. Players resync A/V by PTS. */
-        if (mux && have_key && g_clip_audio_on) {
+        /* ================= audio fan-out ================= */
+        int any_open = (mo.mux != NULL) || (co.mux != NULL);
+        if (any_open && g_aac_held) {
             uint8_t ab[2048]; uint64_t ats;
             for (int k = 0; k < 16; k++) {
                 size_t al = sizeof(ab) - 7;      /* reserve room for an ADTS header */
@@ -362,15 +435,16 @@ static void *writer_loop(void *arg)
                 } else {
                     make_adts(ab, al); wp = ab; wlen = al + 7;
                 }
-                if (ts_mux_write_audio_pts(mux, wp, wlen, pts90(ats, g_clip_base_ns)) != 0) {
-                    close_clip(&mux, cur_path); have_key = 0; break;
-                }
+                if (sink_awrite(&mo, wp, wlen, ats) != 0) sink_close(&mo);
+                if (sink_awrite(&co, wp, wlen, ats) != 0) sink_close(&co);
             }
         }
+        audio_tap_release_if_idle((mo.mux != NULL) || (co.mux != NULL));
         /* note: the AU buffer is owned by the ring and freed when trimmed */
     }
     return NULL;
 }
+
 
 void recorder_init(int fps)
 {

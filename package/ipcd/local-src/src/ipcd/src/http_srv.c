@@ -38,6 +38,7 @@
 #include <dirent.h>
 #include "ipcd.h"
 #include "recorder.h"
+#include "nas.h"
 
 /* ---------------------------------------------------------------- */
 /* Capture restart helper                                           */
@@ -361,6 +362,15 @@ static int rec_name_ok(const char *n)
             return 0;
     }
     return 1;
+}
+
+/* Build the full path for a recording. Continuous segments (name starts with
+ * "cont-") live under rec/cont/, motion clips under rec/motion/. The caller
+ * must have validated the name with rec_name_ok() first. */
+static void rec_fullpath(const char *name, char *out, size_t sz)
+{
+    const char *sub = (strncmp(name, "cont-", 5) == 0) ? "cont" : "motion";
+    snprintf(out, sz, "/tmp/sd/rec/%s/%s", sub, name);
 }
 
 /* ---------------------------------------------------------------- */
@@ -970,12 +980,14 @@ static void handle_conn(int fd)
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/rec/config")) {
-        char json[200];
+        char json[280];
         snprintf(json, sizeof(json),
                  "{\"enable\":%d,\"pre\":%d,\"post\":%d,\"audio\":%d,\"audio_active\":%d,"
+                 "\"cont\":%d,\"cont_seg\":%d,\"cont_active\":%d,"
                  "\"sd\":%d,\"free_mb\":%lu,\"recording\":%d}",
                  recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
                  recorder_get_audio(), recorder_audio_active(),
+                 recorder_get_cont(), recorder_get_cont_seg(), recorder_cont_active(),
                  recorder_sd_present(), recorder_sd_free_mb(), recorder_is_recording());
         send_json(fd, json);
     }
@@ -995,6 +1007,40 @@ static void handle_conn(int fd)
         if (form_get(body, "audio", v, sizeof(v)) == 0 && v[0]) {
             recorder_set_audio(atoi(v)); cfg_put("rec_audio", v);
         }
+        if (form_get(body, "cont", v, sizeof(v)) == 0 && v[0]) {
+            recorder_set_cont(atoi(v)); cfg_put("rec_cont", v);
+        }
+        if (form_get(body, "cont_seg", v, sizeof(v)) == 0 && v[0]) {
+            recorder_set_cont_seg(atoi(v)); cfg_put("rec_cont_seg", v);
+        }
+        if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
+    }
+    else if (is_get && !strcmp(path, "/api/nas/config")) {
+        char json[420];
+        /* password is never echoed back; the UI shows a placeholder and only
+         * sends a new value when the field is changed. */
+        snprintf(json, sizeof(json),
+                 "{\"enable\":%d,\"host\":\"%s\",\"port\":%d,\"user\":\"%s\","
+                 "\"dir\":\"%s\",\"has_pass\":%d,\"motion\":%d,\"cont\":%d,"
+                 "\"connected\":%d,\"uploaded\":%lu,\"status\":\"%s\"}",
+                 nas_get_enable(), nas_get_host(), nas_get_port(), nas_get_user(),
+                 nas_get_dir(), nas_get_pass()[0] ? 1 : 0, nas_get_motion(), nas_get_cont(),
+                 nas_connected(), nas_uploaded(), nas_status());
+        send_json(fd, json);
+    }
+    else if (is_post && !strcmp(path, "/api/nas/config")) {
+        g_save_err = 0;
+        const char *body = buf + header_len;
+        char v[160];
+        if (form_get(body, "enable", v, sizeof(v)) == 0 && v[0]) { nas_set_enable(atoi(v)); cfg_put("nas_enable", v); }
+        if (form_get(body, "host",   v, sizeof(v)) == 0) { nas_set_host(v); cfg_put("nas_host", v); }
+        if (form_get(body, "port",   v, sizeof(v)) == 0 && v[0]) { nas_set_port(atoi(v)); cfg_put("nas_port", v); }
+        if (form_get(body, "user",   v, sizeof(v)) == 0) { nas_set_user(v); cfg_put("nas_user", v); }
+        /* only overwrite the password when a non-empty value is supplied */
+        if (form_get(body, "pass",   v, sizeof(v)) == 0 && v[0]) { nas_set_pass(v); cfg_put("nas_pass", v); }
+        if (form_get(body, "dir",    v, sizeof(v)) == 0) { nas_set_dir(v); cfg_put("nas_dir", v); }
+        if (form_get(body, "motion", v, sizeof(v)) == 0 && v[0]) { nas_set_motion(atoi(v)); cfg_put("nas_motion", v); }
+        if (form_get(body, "cont",   v, sizeof(v)) == 0 && v[0]) { nas_set_cont(atoi(v)); cfg_put("nas_cont", v); }
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/rec/list")) {
@@ -1003,18 +1049,21 @@ static void handle_conn(int fd)
         if (!json) { send_text(fd, 500, "ERR", "oom\n"); return 0; }
         size_t off = 0;
         off += snprintf(json + off, 16384 - off, "[");
-        DIR *d = opendir("/tmp/sd/rec");
         int first = 1;
-        if (d) {
+        const char *dirs[2] = { "/tmp/sd/rec/motion", "/tmp/sd/rec/cont" };
+        const char *cats[2] = { "motion", "cont" };
+        for (int di = 0; di < 2; di++) {
+            DIR *d = opendir(dirs[di]);
+            if (!d) continue;
             struct dirent *e;
             while ((e = readdir(d)) && off < 15500) {
                 if (!rec_name_ok(e->d_name)) continue;
-                char p[160]; snprintf(p, sizeof(p), "/tmp/sd/rec/%s", e->d_name);
+                char p[200]; snprintf(p, sizeof(p), "%s/%s", dirs[di], e->d_name);
                 struct stat st;
                 if (stat(p, &st) != 0) continue;
                 off += snprintf(json + off, 16384 - off,
-                    "%s{\"name\":\"%s\",\"size\":%ld,\"mtime\":%ld}",
-                    first ? "" : ",", e->d_name, (long)st.st_size, (long)st.st_mtime);
+                    "%s{\"name\":\"%s\",\"size\":%ld,\"mtime\":%ld,\"cat\":\"%s\"}",
+                    first ? "" : ",", e->d_name, (long)st.st_size, (long)st.st_mtime, cats[di]);
                 first = 0;
             }
             closedir(d);
@@ -1027,7 +1076,7 @@ static void handle_conn(int fd)
         const char *body = buf + header_len;
         char name[64];
         if (form_get(body, "name", name, sizeof(name)) == 0 && rec_name_ok(name)) {
-            char p[160]; snprintf(p, sizeof(p), "/tmp/sd/rec/%s", name);
+            char p[200]; rec_fullpath(name, p, sizeof(p));
             if (unlink(p) == 0) send_json(fd, "{\"ok\":true}");
             else send_text(fd, 404, "Not Found", "no such clip\n");
         } else {
@@ -1037,7 +1086,7 @@ static void handle_conn(int fd)
     else if (is_get && !strncmp(path, "/rec/", 5)) {
         const char *name = path + 5;
         if (!rec_name_ok(name)) { send_text(fd, 400, "Bad Request", "bad name\n"); return 0; }
-        char p[160]; snprintf(p, sizeof(p), "/tmp/sd/rec/%s", name);
+        char p[200]; rec_fullpath(name, p, sizeof(p));
         int rf = open(p, O_RDONLY);
         if (rf < 0) { send_text(fd, 404, "Not Found", "no such clip\n"); return 0; }
         struct stat st; fstat(rf, &st);

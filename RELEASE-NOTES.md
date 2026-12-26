@@ -1,6 +1,32 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.5.0-gc3-fullfw (ipcd `1.5.0-gc3-fullfw`)
+**Version:** 1.6.0-gc3-fullfw (ipcd `1.6.0-gc3-fullfw`)
+
+## New in 1.6.0 — continuous recording + network storage
+
+- **Continuous recording to SD:** a new mode records the whole timeline in
+  rotating MPEG-TS segments (segment length configurable, default 5 min),
+  independently of motion. Motion clips can run at the same time — the two use
+  the same video/audio feed, each in its own file. Segments carry the AAC audio
+  track too. Oldest files (clips and segments together, by age) are rotated out
+  to keep the card from filling.
+- **Network storage (FTP upload):** finalized clips and segments are mirrored to
+  an FTP share by a background uploader. Motion clips and continuous segments can
+  be uploaded independently. Recording always goes to the SD card first, so the
+  SD buffers everything while the share is offline and uploads catch up once it
+  is reachable again — nothing is lost to a NAS outage.
+  *Why upload and not a mount:* the GC3 (AV130) stock kernel has no NFS/CIFS
+  support and cannot be changed, so a userspace FTP uploader is the portable way
+  that works on both boards without kernel modules.
+- **Rec page:** a continuous-recording toggle + segment length, and a Network
+  storage section (server, port, user, password, remote folder, and separate
+  "upload motion / upload continuous" switches) with a live reachable/uploaded
+  status. The password is write-only (never sent back to the browser).
+- **Separate folders for the two kinds of recording:** continuous segments go to
+  `cont/` and motion clips to `motion/`, both on the SD card
+  (`/tmp/sd/rec/cont`, `/tmp/sd/rec/motion`) and under the remote folder on the
+  NAS (`<dir>/cont`, `<dir>/motion`). The Rec page lists the two in separate
+  "Continuous" and "Motion" sections.
 
 ## New in 1.5.0 — audio in recordings
 

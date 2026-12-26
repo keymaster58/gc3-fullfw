@@ -36,6 +36,8 @@
 
 #include "ipcd.h"
 #include "recorder.h"
+#include "nas.h"
+#include "recorder.h"
 
 /* ---------------------------------------------------------------- */
 /* Helpers                                                          */
@@ -226,6 +228,16 @@ int ipcd_cfg_load(struct capture_cfg *cfg)
         else if (!strcmp(k, "rec_pre"))       recorder_set_pre(atoi(v));
         else if (!strcmp(k, "rec_post"))      recorder_set_post(atoi(v));
         else if (!strcmp(k, "rec_audio"))     recorder_set_audio(atoi(v));
+        else if (!strcmp(k, "rec_cont"))      recorder_set_cont(atoi(v));
+        else if (!strcmp(k, "rec_cont_seg"))  recorder_set_cont_seg(atoi(v));
+        else if (!strcmp(k, "nas_enable"))    nas_set_enable(atoi(v));
+        else if (!strcmp(k, "nas_host"))      nas_set_host(v);
+        else if (!strcmp(k, "nas_port"))      nas_set_port(atoi(v));
+        else if (!strcmp(k, "nas_user"))      nas_set_user(v);
+        else if (!strcmp(k, "nas_pass"))      nas_set_pass(v);
+        else if (!strcmp(k, "nas_dir"))       nas_set_dir(v);
+        else if (!strcmp(k, "nas_motion"))    nas_set_motion(atoi(v));
+        else if (!strcmp(k, "nas_cont"))      nas_set_cont(atoi(v));
         else if (!strcmp(k, "md_armed"))      motion_set_armed(atoi(v));
         else if (!strcmp(k, "osd_enable"))    osd_cfg_enable(atoi(v));
         else if (!strcmp(k, "osd_x"))         osd_cfg_x(atoi(v));
@@ -358,6 +370,8 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         "rec_pre       = %d\n"
         "rec_post      = %d\n"
         "rec_audio     = %d\n"
+        "rec_cont      = %d\n"
+        "rec_cont_seg  = %d\n"
         "md_armed      = %d\n",
         motion_cfg_get_name(), motion_cfg_get_webhook(),
         motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
@@ -370,7 +384,22 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         motion_cfg_get_tg_caption(),
         recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
         recorder_get_audio(),
+        recorder_get_cont(), recorder_get_cont_seg(),
         motion_get_armed());
+
+    /* NAS / FTP upload (nas.c) */
+    fprintf(f,
+        "nas_enable    = %d\n"
+        "nas_host      = %s\n"
+        "nas_port      = %d\n"
+        "nas_user      = %s\n"
+        "nas_pass      = %s\n"
+        "nas_dir       = %s\n"
+        "nas_motion    = %d\n"
+        "nas_cont      = %d\n",
+        nas_get_enable(), nas_get_host(), nas_get_port(),
+        nas_get_user(), nas_get_pass(), nas_get_dir(),
+        nas_get_motion(), nas_get_cont());
 
     /* OSD timestamp (osd.c) */
     fprintf(f,
