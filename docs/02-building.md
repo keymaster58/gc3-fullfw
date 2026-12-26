@@ -68,14 +68,15 @@ This unpacks the ROOTFS and APP partitions from your dump and populates:
 | Destination | What |
 | --- | --- |
 | `package/anyka-libs/lib/` | ~23 Anyka media libraries |
-| `package/anyka-libs/etc/` | ISP sensor tuning (`isp_f37p_*.conf`) |
-| `package/anyka-modules/files/` | 15 stock kernel modules |
+| `package/anyka-libs/etc/` | ISP sensor tuning (`isp_sc2331_*` on EV330, `isp_gc20*` on AV130) |
+| `package/anyka-modules/files/` | stock kernel modules |
 | `board/anyka/stock/cfg80211.ko` | vendor-patched wireless module |
 | `board/anyka/stock/hostapd` | stock hostapd 2.8 |
 
 None of it is committed — `.gitignore` keeps it out. The script verifies
 `vermagic` on every module and reports which sensor modules your camera
-actually has, which matters if you're not on a JXF37 board.
+actually has, which matters because the GC3's two boards use different sensors
+— SC2331 on EV330, a GC2053-class sensor on AV130.
 
 ### Kernel source
 
@@ -94,11 +95,11 @@ cp /path/to/sdk/linux-ak-4.4.192.tar.gz dl/
 
 ```bash
 cd ~/buildroot-2025.02.18
-make O=$B BR2_EXTERNAL=$F gncc_gk2_defconfig
+make O=$B BR2_EXTERNAL=$F gncc_gc3_defconfig
 ```
 
 Two settings **must** be edited before building — either in
-`configs/gncc_gk2_defconfig` before the command above, or in `$B/.config`
+`configs/gncc_gc3_defconfig` before the command above, or in `$B/.config`
 after it:
 
 **Toolchain path.** Points into your unpacked SDK:
@@ -230,7 +231,7 @@ More in [05-troubleshooting.md](05-troubleshooting.md).
 ## Saving your configuration
 
 ```bash
-make O=$B BR2_EXTERNAL=$F savedefconfig BR2_DEFCONFIG=$F/configs/gncc_gk2_defconfig
+make O=$B BR2_EXTERNAL=$F savedefconfig BR2_DEFCONFIG=$F/configs/gncc_gc3_defconfig
 ```
 
 This writes your settings back so a wiped output directory rebuilds the same.

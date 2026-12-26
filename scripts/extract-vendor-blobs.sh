@@ -76,8 +76,9 @@ if [ -n "$isp" ]; then
     cp -a "$isp" "$ETCDIR/"
     ok "$(basename "$isp")"
     case "$(basename "$isp")" in
-        isp_f37p_*) : ;;
-        *) warn "that is not the JXF37 tuning file this build expects — your camera may have a different sensor" ;;
+        isp_sc2331_*) echo "     SC2331 sensor — EV330 board" ;;
+        isp_gc20*)    echo "     GC2053-class sensor — AV130 board" ;;
+        *) warn "unrecognised sensor tuning — the GNCC GC3 ships SC2331 (EV330) or a GC2053-class sensor (AV130); your camera may differ" ;;
     esac
 else
     warn "no isp_*.conf found; ipcd will need --sensor-cfg pointing elsewhere"
@@ -88,8 +89,10 @@ MODDIR="$EXT/package/anyka-modules/files"
 mkdir -p "$MODDIR"
 rm -f "$MODDIR"/sensor_*.ko
 
+# No ak_motor: the GC3 is a fixed indoor camera with no pan/tilt motor
+# (that module is a GK2/PTZ artefact and is absent from GC3 dumps).
 MODULES="ak_rtc ak_i2c ak_pcm ak_gpio_keys ak_ion ak_leds ak_mci ak_uio
-         exfat ak_motor ak_saradc ak_isp ak_hcd atbm603x_x_usb"
+         exfat ak_saradc ak_isp ak_hcd atbm603x_x_usb"
 
 echo "== stock kernel modules -> package/anyka-modules/files/"
 missing=0
@@ -102,7 +105,7 @@ for m in $MODULES; do
         missing=$((missing+1))
     fi
 done
-[ "$missing" -eq 0 ] && ok "15 modules" || warn "$missing module(s) missing — your camera may differ"
+[ "$missing" -eq 0 ] && ok "$(echo $MODULES | wc -w) modules" || warn "$missing module(s) missing — your camera may differ"
 
 # sensor modules vary per camera; say which one is actually present
 for sk in "$STOCK_APP"/modules/sensor_*.ko; do
@@ -177,4 +180,4 @@ printf '  %-38s %s\n' \
 echo
 echo "None of this is committed — .gitignore keeps it out of the repo."
 echo "Next: set BR2_TOOLCHAIN_EXTERNAL_PATH and a root password in"
-echo "      configs/gncc_gk2_defconfig, then build (see README)."
+echo "      configs/gncc_gc3_defconfig, then build (see README)."

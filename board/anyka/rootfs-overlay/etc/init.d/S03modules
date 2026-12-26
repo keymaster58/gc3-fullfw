@@ -18,7 +18,7 @@ log3 "usr mounted: $(mount | grep -c /usr) ; modules dir: $([ -d $M ] && echo ye
 insmod $M/ak_rtc.ko && hwclock -s
 for m in ak_i2c ak_pcm ak_gpio_keys ak_ion ak_leds; do insmod $M/$m.ko; done
 echo 1 > /sys/class/leds/red_led/brightness 2>/dev/null
-for m in ak_uio exfat ak_motor ak_saradc; do insmod $M/$m.ko; done
+for m in ak_uio exfat ak_saradc; do insmod $M/$m.ko; done
 
 # sensor (same as stock sensor_module_load.sh)
 insmod $M/ak_isp.ko

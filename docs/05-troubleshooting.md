@@ -466,7 +466,7 @@ M="make O=$B BR2_EXTERNAL=$F"
 $M <pkg>-dirclean      # REQUIRED after changing a package's options
 $M linux-reconfigure   # re-applies linux.config; linux-rebuild does NOT
 $M target-post-image   # re-run image scripts only
-$M savedefconfig BR2_DEFCONFIG=.../gncc_gk2_defconfig
+$M savedefconfig BR2_DEFCONFIG=.../gncc_gc3_defconfig
 ```
 
 Verify a config change actually took effect rather than assuming:

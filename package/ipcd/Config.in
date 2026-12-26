@@ -3,4 +3,4 @@ config BR2_PACKAGE_IPCD
 	select BR2_PACKAGE_ANYKA_LIBS
 	select BR2_PACKAGE_ANYKA_MODULES
 	help
-	  GNCC GK2 IPC daemon with ONVIF, RTSP, PTZ and day/night support.
+	  GNCC GC3 IPC daemon with ONVIF, RTSP, MQTT and day/night support.

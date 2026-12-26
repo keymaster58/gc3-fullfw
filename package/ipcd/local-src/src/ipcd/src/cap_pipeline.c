@@ -535,7 +535,10 @@ extern int   ak_app_video_venc_get_stream(struct ak_chn *dst,
 /* Configuration                                                          */
 /* ====================================================================== */
 
-#define DEFAULT_SENSOR_CONFIG  "/etc/config/isp_f37p_mipi_1lane_h3b.conf"
+/* Last-resort fallback only. In practice S60ipcd always passes --sensor-cfg
+ * with the config it finds on the camera (SC2331 on EV330, GC2053-class on
+ * AV130), so this default is not used on a normal boot. */
+#define DEFAULT_SENSOR_CONFIG  "/etc/config/isp_sc2331_mipi_2lane_h3b_15fps.conf"
 #define DEFAULT_FPS              15
 /* GOP length in seconds. We use 1 second (= one IDR every ~8 frames at
  * effective framerate) instead of the original 2 seconds, because VLC
