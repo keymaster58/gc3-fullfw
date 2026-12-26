@@ -27,7 +27,7 @@
 /* Version, exposed across modules. Overridable from the Makefile
  * for git-based version stamping. */
 #ifndef IPCD_VERSION
-#define IPCD_VERSION "1.4.0-gc3-fullfw"
+#define IPCD_VERSION "1.5.0-gc3-fullfw"
 #endif
 
 /* ---------------------------------------------------------------- */
@@ -523,6 +523,14 @@ int  audio_in_get_aec_enable(void);
  *
  * Typical frame size is 160 bytes (20 ms @ 8 kHz). */
 int  audio_in_get_frame(uint8_t *out, size_t *len);
+
+/* AAC tap for the SD recorder (second encoder, fed by the same pump).
+ * aac_acquire() returns 0 on success, 1 if audio is unavailable (encoder
+ * failed — caller records video-only), <0 on hard error. */
+int  audio_in_aac_acquire(void);
+void audio_in_aac_release(void);
+int  audio_in_get_aac(uint8_t *out, size_t *len, uint64_t *ts_ns);
+int  audio_in_aac_active(void);
 
 /* ---------------------------------------------------------------- */
 /* ONVIF (onvif*.c) — SOAP services for Profile S + events         */

@@ -183,9 +183,78 @@ extern int ak_aenc_release_stream(unsigned int handle_id,
 /* Output codec: G.711 µ-law. Standard RTP payload type 0,
  * 8 kHz clock, 64 kbps. Universally supported. */
 #define AENC_TYPE_G711U      18
+#define AENC_TYPE_AAC        4     /* AAC-LC — used for SD recording */
 #define AENC_SAMPLE_RATE     8000
 #define AENC_SAMPLE_BITS     16
 #define AENC_CHANNELS        1
+
+/* The AAC encoder buffers ~1024 samples (128 ms @ 8 kHz) before it emits a
+ * frame, so its output is stamped later than the audio was actually captured.
+ * We back-date the capture timestamp by one frame to keep lip-sync close. */
+#define AAC_ENC_DELAY_NS     (128ULL * 1000000ULL)
+
+/* ============================================================ */
+/* Encoded-frame rings                                          */
+/* ------------------------------------------------------------ */
+/* A single internal pump thread owns the mic (AI) and both      */
+/* encoders, and fans the encoded output into two rings:         */
+/*   - g711 ring: drained by audio_in_get_frame() for RTSP       */
+/*   - aac  ring: drained by audio_in_get_aac() for the recorder */
+/* The mic is single-consumer (ak_ai_get_frame hands each PCM    */
+/* buffer to exactly one caller), so a single puller that fans   */
+/* out is the only correct way to feed two encoders at once.     */
+/* ============================================================ */
+#define ARING_SLOTS   24
+#define ARING_BUFSZ   2048
+
+typedef struct {
+    uint8_t  buf[ARING_BUFSZ];
+    size_t   len;
+    uint64_t ts_ns;        /* CLOCK_MONOTONIC capture stamp (aac only) */
+} aframe_t;
+
+typedef struct {
+    aframe_t        s[ARING_SLOTS];
+    int             head;   /* next write slot */
+    int             tail;   /* next read slot */
+    pthread_mutex_t m;
+} aring_t;
+
+static void aring_init(aring_t *r) { r->head = r->tail = 0; pthread_mutex_init(&r->m, NULL); }
+
+/* Push a frame, dropping the oldest if full (newest audio matters most). */
+static void aring_push(aring_t *r, const uint8_t *data, size_t len, uint64_t ts_ns)
+{
+    if (len > ARING_BUFSZ) len = ARING_BUFSZ;
+    pthread_mutex_lock(&r->m);
+    int nxt = (r->head + 1) % ARING_SLOTS;
+    if (nxt == r->tail) r->tail = (r->tail + 1) % ARING_SLOTS;  /* drop oldest */
+    memcpy(r->s[r->head].buf, data, len);
+    r->s[r->head].len = len;
+    r->s[r->head].ts_ns = ts_ns;
+    r->head = nxt;
+    pthread_mutex_unlock(&r->m);
+}
+
+/* Pop oldest frame. Returns 1 if one was copied, 0 if empty. */
+static int aring_pop(aring_t *r, uint8_t *out, size_t *cap, uint64_t *ts_ns)
+{
+    pthread_mutex_lock(&r->m);
+    if (r->tail == r->head) { pthread_mutex_unlock(&r->m); return 0; }
+    aframe_t *f = &r->s[r->tail];
+    size_t n = f->len; if (n > *cap) n = *cap;
+    memcpy(out, f->buf, n);
+    *cap = n;
+    if (ts_ns) *ts_ns = f->ts_ns;
+    r->tail = (r->tail + 1) % ARING_SLOTS;
+    pthread_mutex_unlock(&r->m);
+    return 1;
+}
+
+static void aring_clear(aring_t *r) { pthread_mutex_lock(&r->m); r->head = r->tail = 0; pthread_mutex_unlock(&r->m); }
+
+static aring_t g_g711_ring;
+static aring_t g_aac_ring;
 
 /* Channel types for the bind. Verified in libapp_aenc_ex.so
  * decompile (app_audio_check_bind_chn_relation):
@@ -261,7 +330,21 @@ typedef struct {
     int              aenc_open;
     int              bound;
     int              capturing;
-    int              streaming;        /* short-hand: full chain ready */
+    int              streaming;
+
+    /* Second encoder (AAC-LC) for SD recording. Opened/closed by the
+     * pump thread when aac_users transitions 0<->1. aac_failed latches
+     * if the SDK refuses a second AENC instance, so we stop retrying
+     * and recording silently falls back to video-only. */
+    int              aenc_aac_handle;
+    int              aenc_aac_open;
+    int              aac_failed;
+    volatile int     aac_users;
+
+    /* Single pump thread. Owns AI + both encoders while streaming. */
+    pthread_t        pump_tid;
+    volatile int     pump_run;
+    int              pump_started;        /* short-hand: full chain ready */
 
     /* Reference count: number of clients currently subscribed.
      * When refcount transitions 0->1 we open the SDK chain;
@@ -411,6 +494,119 @@ static int aenc_open_locked(void)
     return 0;
 }
 
+static uint64_t mono_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ULL + (uint64_t)t.tv_nsec;
+}
+
+/* Open the second (AAC-LC) encoder. Caller need not hold the mutex: this is
+ * only ever called from the pump thread, which is the sole owner of the AAC
+ * handle. Returns 0 on success, -1 on failure (latches aac_failed). */
+static int aac_open(void)
+{
+    struct aenc_open_param p = {
+        .sample_rate = AENC_SAMPLE_RATE,
+        .sample_bits = AENC_SAMPLE_BITS,
+        .channel_num = AENC_CHANNELS,
+        .type        = AENC_TYPE_AAC,
+    };
+    int rc = ak_aenc_open(&p, &g_ai.aenc_aac_handle);
+    if (rc != 0) {
+        fprintf(stderr, "[audio_in] ak_aenc_open(AAC) rc=0x%x — "
+                        "recording falls back to video-only\n", rc);
+        g_ai.aac_failed = 1;
+        return -1;
+    }
+    g_ai.aenc_aac_open = 1;
+    fprintf(stderr, "[audio_in] AAC encoder opened (handle=%d, %d Hz) for recording\n",
+            g_ai.aenc_aac_handle, AENC_SAMPLE_RATE);
+    return 0;
+}
+
+static void aac_close(void)
+{
+    if (g_ai.aenc_aac_open) {
+        ak_aenc_close(g_ai.aenc_aac_handle);
+        g_ai.aenc_aac_open = 0;
+        fprintf(stderr, "[audio_in] AAC encoder closed\n");
+    }
+}
+
+/* The single pump thread: pull one PCM frame from the mic, feed it to the
+ * G.711 encoder (always) and the AAC encoder (while recording), and push the
+ * encoded output into the two rings. Runs until pump_run is cleared. */
+static void *audio_pump_loop(void *arg)
+{
+    (void)arg;
+    int ai_h   = g_ai.ai_handle;
+    int g711_h = g_ai.aenc_handle;
+
+    while (g_ai.pump_run) {
+        /* Drain any G.711 output already queued (keeps the encoder's output
+         * queue from filling and blocking send_frame with 0x10000007). */
+        struct aenc_stream enc;
+        memset(&enc, 0, sizeof(enc));
+        if (ak_aenc_get_stream((unsigned)g711_h, &enc, 0) == 0 && enc.data && enc.len > 0) {
+            aring_push(&g_g711_ring, enc.data, enc.len, 0);
+            ak_aenc_release_stream((unsigned)g711_h, &enc);
+        }
+
+        /* Manage the AAC encoder lifecycle from here (pump owns it). */
+        if (g_ai.aac_users > 0 && !g_ai.aenc_aac_open && !g_ai.aac_failed) {
+            aac_open();
+        } else if (g_ai.aac_users == 0 && g_ai.aenc_aac_open) {
+            aac_close();
+        }
+
+        /* Pull one PCM frame. */
+        struct ai_pcm_frame pcm;
+        memset(&pcm, 0, sizeof(pcm));
+        int ai_rc = ak_ai_get_frame((unsigned)ai_h, &pcm, 15);
+        if (ai_rc == 0) {
+            int src = ak_aenc_send_frame((unsigned)g711_h, &pcm, 0);
+            if (src != 0 && src != 0x10000007)
+                fprintf(stderr, "[audio_in] g711 send rc=0x%x\n", src);
+            if (g_ai.aenc_aac_open) {
+                src = ak_aenc_send_frame((unsigned)g_ai.aenc_aac_handle, &pcm, 0);
+                if (src != 0 && src != 0x10000007)
+                    fprintf(stderr, "[audio_in] aac send rc=0x%x\n", src);
+            }
+            ak_ai_release_frame((unsigned)ai_h, &pcm);
+            g_ai.frames_read++;
+        } else {
+            /* No PCM this round; avoid a tight spin. */
+            usleep(5 * 1000);
+        }
+
+        /* Drain G.711 again (the PCM we just pushed may have produced output). */
+        memset(&enc, 0, sizeof(enc));
+        if (ak_aenc_get_stream((unsigned)g711_h, &enc, 0) == 0 && enc.data && enc.len > 0) {
+            aring_push(&g_g711_ring, enc.data, enc.len, 0);
+            g_ai.bytes_read += enc.len;
+            ak_aenc_release_stream((unsigned)g711_h, &enc);
+        }
+
+        /* Drain AAC output, timestamping each frame (back-dated by the
+         * encoder's buffering delay to keep lip-sync close). */
+        if (g_ai.aenc_aac_open) {
+            memset(&enc, 0, sizeof(enc));
+            if (ak_aenc_get_stream((unsigned)g_ai.aenc_aac_handle, &enc, 0) == 0
+                && enc.data && enc.len > 0) {
+                uint64_t now = mono_ns();
+                uint64_t ts  = (now > AAC_ENC_DELAY_NS) ? now - AAC_ENC_DELAY_NS : now;
+                aring_push(&g_aac_ring, enc.data, enc.len, ts);
+                ak_aenc_release_stream((unsigned)g_ai.aenc_aac_handle, &enc);
+            }
+        }
+    }
+
+    /* Thread exiting: close the AAC encoder if still open. */
+    aac_close();
+    return NULL;
+}
+
 /* Open + start the AI->AENC chain manually (no app-level bind).
  *
  * The app_audio_bind_ai_aenc + set_dst_chn_active path turned
@@ -440,8 +636,23 @@ static int chain_start_locked(void)
     }
     g_ai.capturing = 1;
     g_ai.streaming = 1;
+
+    /* Start the single pump thread that owns AI + the encoders. */
+    aring_clear(&g_g711_ring);
+    aring_clear(&g_aac_ring);
+    g_ai.aac_failed = 0;
+    g_ai.pump_run = 1;
+    if (pthread_create(&g_ai.pump_tid, NULL, audio_pump_loop, NULL) != 0) {
+        fprintf(stderr, "[audio_in] pump thread create failed\n");
+        g_ai.pump_run = 0;
+        ak_ai_stop_capture(g_ai.ai_handle);
+        g_ai.capturing = 0;
+        g_ai.streaming = 0;
+        goto fail;
+    }
+    g_ai.pump_started = 1;
     fprintf(stderr, "[audio_in] chain started "
-            "(manual AI->AENC pump, G.711µ @ 8 kHz)\n");
+            "(single pump thread, G.711µ for RTSP + AAC on demand)\n");
     return 0;
 
 fail:
@@ -454,6 +665,15 @@ fail:
 static void chain_stop_locked(void)
 {
     if (!g_ai.streaming) return;
+
+    /* Stop the pump first (it owns AI + the encoders while running). It
+     * checks pump_run every ~15 ms and closes the AAC encoder on the way
+     * out. Joining here is safe: the pump never takes g_ai.mtx. */
+    if (g_ai.pump_started) {
+        g_ai.pump_run = 0;
+        pthread_join(g_ai.pump_tid, NULL);
+        g_ai.pump_started = 0;
+    }
     if (g_ai.capturing) {
         ak_ai_stop_capture(g_ai.ai_handle);
         g_ai.capturing = 0;
@@ -510,6 +730,8 @@ int audio_in_init(void)
     }
     memset(&g_ai, 0, sizeof(g_ai));
     pthread_mutex_init(&g_ai.mtx, NULL);
+    aring_init(&g_g711_ring);
+    aring_init(&g_aac_ring);
 
     /* Module is initialized but the SDK chain stays closed until
      * the first acquire(). This keeps the AEC engine + 16 kHz
@@ -593,72 +815,67 @@ int audio_in_get_frame(uint8_t *out, size_t *len)
 {
     if (!out || !len || *len == 0) return -2;
     if (!g_ai.initialized) return -2;
+    if (!g_ai.streaming)   { *len = 0; return -1; }
 
-    pthread_mutex_lock(&g_ai.mtx);
-    if (!g_ai.streaming) {
-        pthread_mutex_unlock(&g_ai.mtx);
-        *len = 0;
-        return -1;
-    }
-
-    /* Step 1: drain any pending encoded output. Use 0 timeout —
-     * we don't want to block, just take whatever's ready. The
-     * encoder accumulates output until we read; if its queue
-     * fills, send_frame fails with 0x10000007. */
-    struct aenc_stream enc;
-    memset(&enc, 0, sizeof(enc));
-    int got_stream = 0;
-    int rc = ak_aenc_get_stream((unsigned)g_ai.aenc_handle, &enc, 0);
-    if (rc == 0 && enc.data && enc.len > 0) {
-        got_stream = 1;
-    }
-
-    /* Step 2: pull PCM from mic. Short timeout to avoid blocking
-     * forever if mic has stalled. */
-    struct ai_pcm_frame pcm;
-    memset(&pcm, 0, sizeof(pcm));
-    int ai_rc = ak_ai_get_frame((unsigned)g_ai.ai_handle, &pcm, 10);
-    if (ai_rc == 0) {
-        /* Step 3: feed encoder. */
-        int send_rc = ak_aenc_send_frame((unsigned)g_ai.aenc_handle, &pcm, 0);
-        if (send_rc != 0 && send_rc != 0x10000007) {
-            /* 0x10000007 = output queue full; that's fine, we'll
-             * drain on the next call. Other errors are real. */
-            fprintf(stderr, "[audio_in] aenc_send_frame rc=0x%x (pcm_len=%u)\n",
-                    send_rc, pcm.len);
-        }
-        /* Step 4: return PCM buffer to pool. */
-        ak_ai_release_frame((unsigned)g_ai.ai_handle, &pcm);
-    }
-
-    /* Step 5: if we didn't already get an encoded frame in step 1,
-     * try once more now (the PCM we just pushed may have produced
-     * output instantly for G.711). */
-    if (!got_stream) {
-        memset(&enc, 0, sizeof(enc));
-        rc = ak_aenc_get_stream((unsigned)g_ai.aenc_handle, &enc, 5);
-        if (rc == 0 && enc.data && enc.len > 0) {
-            got_stream = 1;
-        }
-    }
-
-    if (!got_stream) {
+    /* RTSP side: just pop one encoded G.711 frame that the pump thread
+     * produced. An empty ring means "nothing ready yet" — the caller
+     * backs off and retries, exactly as before. */
+    size_t cap = *len;
+    if (!aring_pop(&g_g711_ring, out, &cap, NULL)) {
         g_ai.get_failures++;
-        pthread_mutex_unlock(&g_ai.mtx);
         *len = 0;
         return -1;
     }
-
-    /* Copy out, release. */
-    size_t copy = enc.len;
-    if (copy > *len) copy = *len;
-    if (enc.data && copy > 0) memcpy(out, enc.data, copy);
-    ak_aenc_release_stream((unsigned)g_ai.aenc_handle, &enc);
-
-    *len = copy;
-    g_ai.frames_read++;
-    g_ai.bytes_read += copy;
+    *len = cap;
     g_ai.last_frame_ms = mono_ms();
-    pthread_mutex_unlock(&g_ai.mtx);
     return 0;
+}
+
+/* ============================================================ */
+/* Public — AAC tap for the SD recorder                         */
+/* ------------------------------------------------------------ */
+/* The recorder calls aac_acquire() when it opens a clip and     */
+/* aac_release() when it closes one. acquire() also bumps the    */
+/* normal refcount so the mic chain (and pump) runs. The pump    */
+/* opens the AAC encoder while aac_users > 0.                    */
+/* ============================================================ */
+
+int audio_in_aac_acquire(void)
+{
+    int rc = audio_in_acquire();          /* starts the chain if needed */
+    if (rc != 0) return rc;
+    pthread_mutex_lock(&g_ai.mtx);
+    g_ai.aac_users++;
+    int failed = g_ai.aac_failed;
+    pthread_mutex_unlock(&g_ai.mtx);
+    aring_clear(&g_aac_ring);             /* drop any stale frames */
+    /* failed is advisory — recording still works, just video-only. */
+    return failed ? 1 : 0;
+}
+
+void audio_in_aac_release(void)
+{
+    pthread_mutex_lock(&g_ai.mtx);
+    if (g_ai.aac_users > 0) g_ai.aac_users--;
+    pthread_mutex_unlock(&g_ai.mtx);
+    audio_in_release();                   /* may stop the chain */
+}
+
+/* Pop one encoded AAC frame produced by the pump. Returns 1 if a frame was
+ * copied (and sets *len and *ts_ns), 0 if none is ready. ts_ns is the
+ * CLOCK_MONOTONIC capture stamp used by the recorder to assign PTS. */
+int audio_in_get_aac(uint8_t *out, size_t *len, uint64_t *ts_ns)
+{
+    if (!out || !len || *len == 0) return 0;
+    if (!g_ai.initialized || !g_ai.streaming) return 0;
+    size_t cap = *len;
+    if (!aring_pop(&g_aac_ring, out, &cap, ts_ns)) return 0;
+    *len = cap;
+    return 1;
+}
+
+/* Is the AAC encoder actually running (for diagnostics / UI)? */
+int audio_in_aac_active(void)
+{
+    return g_ai.aenc_aac_open && !g_ai.aac_failed;
 }

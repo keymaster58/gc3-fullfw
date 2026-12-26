@@ -22,11 +22,47 @@
 #define MAX_CLIP_S    300            /* hard cap on a single clip */
 #define MIN_FREE_MB   50             /* rotate oldest clips below this */
 
-typedef struct { uint8_t *buf; size_t len; int key; } au_t;
+typedef struct { uint8_t *buf; size_t len; int key; uint64_t ts_ns; } au_t;
 
 /* config (guarded by g_lock) */
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_enable = 0, g_pre_s = 5, g_post_s = 15, g_fps = 15;
+static int g_audio = 1;          /* record an AAC audio track (toggle) */
+
+/* ---- audio tap (from audio_in / ipcd.h) ---- */
+int  audio_in_aac_acquire(void);
+void audio_in_aac_release(void);
+int  audio_in_get_aac(uint8_t *out, size_t *len, uint64_t *ts_ns);
+int  audio_in_aac_active(void);
+
+#define PTS_LEAD   9000ULL       /* 0.1 s @ 90 kHz lead on the first PTS */
+
+static uint64_t rec_mono_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ULL + (uint64_t)t.tv_nsec;
+}
+
+/* Convert a CLOCK_MONOTONIC stamp to a 90 kHz PTS relative to the clip base. */
+static uint64_t pts90(uint64_t ts_ns, uint64_t base_ns)
+{
+    if (ts_ns < base_ns) ts_ns = base_ns;
+    return (ts_ns - base_ns) * 9ULL / 100000ULL + PTS_LEAD;
+}
+
+/* Build a 7-byte ADTS header for an AAC-LC frame (8 kHz mono). */
+static void make_adts(uint8_t *h, size_t aac_len)
+{
+    size_t fl = aac_len + 7;                 /* frame length incl. header */
+    h[0] = 0xFF;
+    h[1] = 0xF1;                              /* MPEG-4, layer 0, no CRC */
+    h[2] = (uint8_t)((1 << 6) | (11 << 2) | 0); /* profile LC, freq_idx=11(8k), ch hi */
+    h[3] = (uint8_t)((1 << 6) | ((fl >> 11) & 0x03)); /* ch=1, frame_len hi */
+    h[4] = (uint8_t)((fl >> 3) & 0xFF);
+    h[5] = (uint8_t)(((fl & 0x07) << 5) | 0x1F);
+    h[6] = 0xFC;                              /* buffer fullness 0x7FF, 1 block */
+}
 
 /* feed -> writer queue */
 static au_t          g_q[Q_MAX];
@@ -41,15 +77,23 @@ static volatile int    g_recording = 0;       /* a clip is currently open */
 
 static int g_started = 0;
 
+/* per-clip audio state (writer thread only, except g_clip_audio_on which
+ * close_clip reads to release the tap on every close path) */
+static uint64_t g_clip_base_ns = 0;   /* PTS origin for the open clip */
+static int      g_clip_audio_on = 0;  /* AAC tap acquired for this clip */
+
 #define MIN_OPEN_MB   8            /* refuse to start a clip below this free */
 
 /* ---- config accessors ---- */
 void recorder_set_enable(int on){ pthread_mutex_lock(&g_lock); g_enable = on?1:0; pthread_mutex_unlock(&g_lock); }
 void recorder_set_pre(int s){ if(s<0)s=0; if(s>30)s=30; pthread_mutex_lock(&g_lock); g_pre_s=s; pthread_mutex_unlock(&g_lock); }
 void recorder_set_post(int s){ if(s<0)s=0; if(s>120)s=120; pthread_mutex_lock(&g_lock); g_post_s=s; pthread_mutex_unlock(&g_lock); }
+void recorder_set_audio(int on){ pthread_mutex_lock(&g_lock); g_audio = on?1:0; pthread_mutex_unlock(&g_lock); }
 int  recorder_get_enable(void){ return g_enable; }
 int  recorder_get_pre(void){ return g_pre_s; }
 int  recorder_get_post(void){ return g_post_s; }
+int  recorder_get_audio(void){ return g_audio; }
+int  recorder_audio_active(void){ return audio_in_aac_active(); }
 
 /* ---- feed from the capture loop (stream 0) ---- */
 void recorder_feed(const uint8_t *annexb, size_t len, int is_key)
@@ -66,6 +110,7 @@ void recorder_feed(const uint8_t *annexb, size_t len, int is_key)
     }
     int t = (g_qh + g_qn) % Q_MAX;
     g_q[t].buf = copy; g_q[t].len = len; g_q[t].key = is_key ? 1 : 0;
+    g_q[t].ts_ns = rec_mono_ns();
     g_qn++;
     pthread_cond_signal(&g_q_cv);
     pthread_mutex_unlock(&g_q_lock);
@@ -178,6 +223,8 @@ static void rotate_if_low(void)
 static void close_clip(ts_mux **mux, char *path)
 {
     if (!*mux) return;
+    /* release the audio tap first so the mic chain can spin down */
+    if (g_clip_audio_on) { audio_in_aac_release(); g_clip_audio_on = 0; }
     long n = ts_mux_close(*mux);
     *mux = NULL;
     struct stat st;
@@ -255,15 +302,29 @@ static void *writer_loop(void *arg)
                     } else {
                         rec_start = now; g_recording = 1; g_stop_deadline = 0; have_key = 0;
                         fprintf(stderr, "[rec] clip started %s.ts\n", ts);
+
+                        /* Acquire the AAC tap for this clip (best-effort). When
+                         * the encoder is available, advertise audio in the PMT
+                         * BEFORE the first keyframe emits PAT/PMT. If it isn't,
+                         * release right away and record video-only. */
+                        g_clip_audio_on = 0;
+                        if (g_audio) {
+                            int a = audio_in_aac_acquire();
+                            if (a == 0) { g_clip_audio_on = 1; ts_mux_set_audio(mux, 8000, 1); }
+                            else if (a > 0) { audio_in_aac_release(); }  /* encoder N/A */
+                        }
+
                         int werr = 0, start = -1;
                         for (int i = 0; i < rn; i++) {
                             int idx = (rh+i)%RING_MAX;
                             if (ring[idx].key) { start = i; break; }
                         }
                         if (start >= 0) {
+                            g_clip_base_ns = ring[(rh+start)%RING_MAX].ts_ns;
                             for (int i = start; i < rn && !werr; i++) {
                                 int idx = (rh+i)%RING_MAX;
-                                if (ts_mux_write_au(mux, ring[idx].buf, ring[idx].len, ring[idx].key) != 0)
+                                if (ts_mux_write_video_pts(mux, ring[idx].buf, ring[idx].len,
+                                        ring[idx].key, pts90(ring[idx].ts_ns, g_clip_base_ns)) != 0)
                                     werr = 1;
                             }
                             have_key = 1;
@@ -276,11 +337,33 @@ static void *writer_loop(void *arg)
         } else if (mux && !dumped_ring) {
             /* live: only start writing at a keyframe so the file is playable */
             if (have_key || au.key) {
-                if (ts_mux_write_au(mux, au.buf, au.len, au.key) != 0) {
+                if (!have_key) g_clip_base_ns = au.ts_ns;   /* first AU sets PTS origin */
+                if (ts_mux_write_video_pts(mux, au.buf, au.len, au.key,
+                                           pts90(au.ts_ns, g_clip_base_ns)) != 0) {
                     close_clip(&mux, cur_path);   /* SD full / pulled mid-clip */
                     have_key = 0;
                 } else {
                     have_key = 1;
+                }
+            }
+        }
+
+        /* Interleave audio: write whatever AAC frames the pump has produced
+         * since last time. Gated on have_key so the clip base PTS is valid and
+         * PAT/PMT are already out. Players resync A/V by PTS. */
+        if (mux && have_key && g_clip_audio_on) {
+            uint8_t ab[2048]; uint64_t ats;
+            for (int k = 0; k < 16; k++) {
+                size_t al = sizeof(ab) - 7;      /* reserve room for an ADTS header */
+                if (!audio_in_get_aac(ab + 7, &al, &ats)) break;
+                const uint8_t *wp; size_t wlen;
+                if (al >= 2 && ab[7] == 0xFF && (ab[8] & 0xF6) == 0xF0) {
+                    wp = ab + 7; wlen = al;      /* SDK already emitted ADTS */
+                } else {
+                    make_adts(ab, al); wp = ab; wlen = al + 7;
+                }
+                if (ts_mux_write_audio_pts(mux, wp, wlen, pts90(ats, g_clip_base_ns)) != 0) {
+                    close_clip(&mux, cur_path); have_key = 0; break;
                 }
             }
         }

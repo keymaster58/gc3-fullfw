@@ -17,9 +17,12 @@ void recorder_on_motion(int on);    /* from the motion detector */
 void recorder_set_enable(int on);
 void recorder_set_pre(int seconds);
 void recorder_set_post(int seconds);
+void recorder_set_audio(int on);    /* record an AAC audio track */
 int  recorder_get_enable(void);
 int  recorder_get_pre(void);
 int  recorder_get_post(void);
+int  recorder_get_audio(void);      /* audio track configured on? */
+int  recorder_audio_active(void);   /* AAC encoder actually running? */
 
 int  recorder_sd_present(void);          /* SD mounted + writable */
 unsigned long recorder_sd_free_mb(void); /* free MB on the SD (0 if none) */

@@ -1,6 +1,23 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.4.0-gc3-fullfw (ipcd `1.4.0-gc3-fullfw`)
+**Version:** 1.5.0-gc3-fullfw (ipcd `1.5.0-gc3-fullfw`)
+
+## New in 1.5.0 — audio in recordings
+
+- **AAC audio track in motion clips:** the camera's microphone is encoded a
+  second time as AAC-LC (8 kHz mono) and muxed into the `.ts` alongside the
+  1080p video, so clips now have sound. A single internal pump owns the mic and
+  feeds both the existing G.711 stream (RTSP / two-way audio, unchanged) and the
+  new AAC encoder — the two never contend for the single-consumer mic.
+- **Correct A/V sync:** the muxer now stamps each access unit with an explicit
+  90 kHz PTS taken from a capture clock, so audio and video stay aligned
+  regardless of frame rate, pre-roll or dropped frames.
+- **Toggle + status:** an "Record audio" switch on the Rec page (on by default).
+  The pre-roll stays silent; sound begins at the motion event so the mic only
+  runs during active recording. The SD status line shows 🔊 / 🔇 whether the
+  audio encoder is actually running.
+- **Fail-safe:** if the SoC refuses a second audio encoder, recording silently
+  falls back to the known-good video-only clip — nothing is lost.
 
 ## New in 1.4.0 — motion recording to SD
 

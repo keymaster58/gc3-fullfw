@@ -74,6 +74,7 @@
   <div class="group">
     <h2>Settings</h2>
     <div class="chk"><input type="checkbox" id="enable"><label for="enable">Record a clip on motion start (needs an SD card)</label></div>
+    <div class="chk"><input type="checkbox" id="audio"><label for="audio">Record audio (AAC) — the pre-roll stays silent; sound starts at the motion event</label></div>
     <div class="row-input"><label for="pre">Pre-roll before motion (seconds)</label>
       <input type="number" id="pre" min="0" max="30" value="5"></div>
     <div class="row-input"><label for="post">Post-roll after motion stops (seconds)</label>
@@ -153,12 +154,13 @@
 
   function applyCfg(d){
     $('enable').checked=!!d.enable; $('pre').value=d.pre; $('post').value=d.post;
+    $('audio').checked=!!d.audio;
   }
   var prevSd=null;
   function renderStatus(d){
     var s=$('sdstatus'); var rec=d.recording?' · <span style="color:var(--err)">● recording</span>':'';
     if(!d.sd){ s.innerHTML='<span style="color:var(--err)">No SD card — clips can\u2019t be saved.</span>'; }
-    else { s.innerHTML='SD: '+d.free_mb+' MB free'+rec; }
+    else { var au=(d.audio&&d.recording)?(d.audio_active?' · 🔊 audio':' · 🔇 no audio'):''; s.innerHTML='SD: '+d.free_mb+' MB free'+rec+au; }
     if(prevSd===false && d.sd){ load(); }   /* card came back -> refresh clips */
     prevSd=!!d.sd;
   }
@@ -168,6 +170,7 @@
   $('save').onclick=function(){
     var p=new URLSearchParams();
     p.set('enable',$('enable').checked?'1':'0'); p.set('pre',$('pre').value); p.set('post',$('post').value);
+    p.set('audio',$('audio').checked?'1':'0');
     fetch('/api/rec/config',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
       .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; });
   };

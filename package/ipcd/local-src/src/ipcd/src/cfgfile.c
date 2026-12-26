@@ -225,6 +225,7 @@ int ipcd_cfg_load(struct capture_cfg *cfg)
         else if (!strcmp(k, "rec_enable"))    recorder_set_enable(atoi(v));
         else if (!strcmp(k, "rec_pre"))       recorder_set_pre(atoi(v));
         else if (!strcmp(k, "rec_post"))      recorder_set_post(atoi(v));
+        else if (!strcmp(k, "rec_audio"))     recorder_set_audio(atoi(v));
         else if (!strcmp(k, "md_armed"))      motion_set_armed(atoi(v));
         else if (!strcmp(k, "osd_enable"))    osd_cfg_enable(atoi(v));
         else if (!strcmp(k, "osd_x"))         osd_cfg_x(atoi(v));
@@ -356,6 +357,7 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         "rec_enable    = %d\n"
         "rec_pre       = %d\n"
         "rec_post      = %d\n"
+        "rec_audio     = %d\n"
         "md_armed      = %d\n",
         motion_cfg_get_name(), motion_cfg_get_webhook(),
         motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
@@ -367,6 +369,7 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         motion_cfg_get_tg_token(), motion_cfg_get_tg_chat(),
         motion_cfg_get_tg_caption(),
         recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
+        recorder_get_audio(),
         motion_get_armed());
 
     /* OSD timestamp (osd.c) */

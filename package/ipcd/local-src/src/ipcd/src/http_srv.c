@@ -970,10 +970,12 @@ static void handle_conn(int fd)
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/rec/config")) {
-        char json[160];
+        char json[200];
         snprintf(json, sizeof(json),
-                 "{\"enable\":%d,\"pre\":%d,\"post\":%d,\"sd\":%d,\"free_mb\":%lu,\"recording\":%d}",
+                 "{\"enable\":%d,\"pre\":%d,\"post\":%d,\"audio\":%d,\"audio_active\":%d,"
+                 "\"sd\":%d,\"free_mb\":%lu,\"recording\":%d}",
                  recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
+                 recorder_get_audio(), recorder_audio_active(),
                  recorder_sd_present(), recorder_sd_free_mb(), recorder_is_recording());
         send_json(fd, json);
     }
@@ -989,6 +991,9 @@ static void handle_conn(int fd)
         }
         if (form_get(body, "post", v, sizeof(v)) == 0 && v[0]) {
             recorder_set_post(atoi(v)); cfg_put("rec_post", v);
+        }
+        if (form_get(body, "audio", v, sizeof(v)) == 0 && v[0]) {
+            recorder_set_audio(atoi(v)); cfg_put("rec_audio", v);
         }
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
