@@ -19,7 +19,7 @@
   html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
     background:var(--bg); color:var(--fg); }
   .wrap { max-width:680px; margin:0 auto; padding:18px; }
-  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line); align-items:center; }
+  nav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line); align-items:center; }
   nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
     text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
   nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
@@ -66,16 +66,17 @@
 <body>
 <div class="wrap">
   <nav>
-    <a href="/">Wifi</a>
+    <a href="/">Home</a>
+    <a href="/live">Live</a>
     <a href="/stats">Stats</a>
-    <a href="/config">Settings</a>
     <a href="/image">Image</a>
+    <a href="/osd">OSD</a>
     <a href="/mask">Privacy</a>
     <a href="/motion" class="active">Motion</a>
-    
     <a href="/rec">Rec</a>
-    <a href="/osd">OSD</a>
-    <a href="/talk">Talk</a><a href="/auth">Auth</a>
+    <a href="/talk">Talk</a>
+    <a href="/config">Settings</a>
+    <a href="/auth">Auth</a>
     <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
   </nav>
 
@@ -83,7 +84,7 @@
   <div class="sub">Detection runs always and is sent as an ONVIF event. Add a webhook, MQTT, or SD snapshots below.</div>
 
   <div class="group">
-    <h2>Status</h2>
+    <h2>Detection &amp; schedule</h2>
     <div class="field"><span class="label">Current</span>
       <span id="state" class="badge off">—</span></div>
     <div class="chk"><input type="checkbox" id="armed"><label for="armed">Actions armed (events, webhook, MQTT, snapshot, voice) — also toggleable via MQTT/Home Assistant</label></div>
@@ -125,13 +126,13 @@
   </div>
 
   <div class="group">
-    <h2>General</h2>
+    <h2>Camera name</h2>
     <div class="row-input"><label for="name">Camera name (used in events, MQTT, filenames)</label>
       <input type="text" id="name" placeholder="gc3"></div>
   </div>
 
   <div class="group">
-    <h2>Webhook</h2>
+    <h2>Webhook (HTTP POST)</h2>
     <div class="row-input"><label for="webhook">POST URL on motion start/stop (empty = off)</label>
       <input type="text" id="webhook" placeholder="http://192.168.2.6:8123/api/webhook/xyz"></div>
   </div>
@@ -149,6 +150,18 @@
       <input type="password" id="mqtt_pass"></div>
     <div class="row-input"><label for="mqtt_topic">State topic (payload ON/OFF, retained)</label>
       <input type="text" id="mqtt_topic" placeholder="gc3/motion"></div>
+  </div>
+
+  <div class="group">
+    <h2>Telegram</h2>
+    <div class="sub">Sends a snapshot to a Telegram chat on motion start (over TLS, min. 30 s apart). Create a bot with @BotFather for the token, and get your chat id from @userinfobot.</div>
+    <div class="chk"><input type="checkbox" id="tg_en"><label for="tg_en">Enable Telegram (token/chat below are kept when off)</label></div>
+    <div class="row-input"><label for="tg_token">Bot token (leave blank to keep)</label>
+      <input type="password" id="tg_token" placeholder="123456789:AA..."></div>
+    <div class="row-input"><label for="tg_chat">Chat id (empty = off)</label>
+      <input type="text" id="tg_chat" placeholder="123456789"></div>
+    <div class="row-input"><label for="tg_caption">Caption (empty = auto)</label>
+      <input type="text" id="tg_caption" placeholder="Motion: gc3"></div>
   </div>
 
   <div class="group">
@@ -171,18 +184,6 @@
     <div class="sub" style="margin-top:6px">Plays “Motion detected. Recording started.” (min. 8 s apart).</div>
   </div>
 
-  <div class="group">
-    <h2>Telegram</h2>
-    <div class="sub">Sends a snapshot to a Telegram chat on motion start (over TLS, min. 30 s apart). Create a bot with @BotFather for the token, and get your chat id from @userinfobot.</div>
-    <div class="chk"><input type="checkbox" id="tg_en"><label for="tg_en">Enable Telegram (token/chat below are kept when off)</label></div>
-    <div class="row-input"><label for="tg_token">Bot token (leave blank to keep)</label>
-      <input type="password" id="tg_token" placeholder="123456789:AA..."></div>
-    <div class="row-input"><label for="tg_chat">Chat id (empty = off)</label>
-      <input type="text" id="tg_chat" placeholder="123456789"></div>
-    <div class="row-input"><label for="tg_caption">Caption (empty = auto)</label>
-      <input type="text" id="tg_caption" placeholder="Motion: gc3"></div>
-  </div>
-
   <div class="actions">
     <button class="btn primary" id="save" type="button">Save</button>
   </div>
@@ -191,13 +192,13 @@
 
 <script>
 (function(){
-  var root=document.documentElement, t=localStorage.getItem('theme');
+  var root=document.documentElement, t=localStorage.getItem('gc3-theme');
   if(t==='dark')root.classList.add('theme-dark'); else if(t==='light')root.classList.add('theme-light');
   document.getElementById('themeToggle').onclick=function(){
     var d=getComputedStyle(root).getPropertyValue('--bg').trim().indexOf('#0')===0;
     root.classList.remove('theme-dark','theme-light');
     root.classList.add(d?'theme-light':'theme-dark');
-    localStorage.setItem('theme', d?'light':'dark');
+    localStorage.setItem('gc3-theme', d?'light':'dark');
   };
 })();
 var $=function(id){return document.getElementById(id);};

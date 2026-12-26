@@ -45,15 +45,16 @@
 <body>
 <div class="wrap">
   <nav>
-    <a href="/">Wifi</a>
+    <a href="/">Home</a>
+    <a href="/live">Live</a>
     <a href="/stats">Stats</a>
-    <a href="/config">Settings</a>
     <a href="/image">Image</a>
+    <a href="/osd">OSD</a>
     <a href="/mask">Privacy</a>
     <a href="/motion">Motion</a>
     <a href="/rec">Rec</a>
-    <a href="/osd">OSD</a>
     <a href="/talk" class="active">Talk</a>
+    <a href="/config">Settings</a>
     <a href="/auth">Auth</a>
     <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
   </nav>
@@ -76,13 +77,13 @@
 
 <script>
 (function(){
-  var root=document.documentElement, t=localStorage.getItem('theme');
+  var root=document.documentElement, t=localStorage.getItem('gc3-theme');
   if(t==='dark')root.classList.add('theme-dark'); else if(t==='light')root.classList.add('theme-light');
   document.getElementById('themeToggle').onclick=function(){
     var d=getComputedStyle(root).getPropertyValue('--bg').trim().indexOf('#0')===0;
     root.classList.remove('theme-dark','theme-light');
     root.classList.add(d?'theme-light':'theme-dark');
-    localStorage.setItem('theme', d?'light':'dark');
+    localStorage.setItem('gc3-theme', d?'light':'dark');
   };
 })();
 var $=function(id){return document.getElementById(id);};

@@ -11,7 +11,7 @@
   html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
     background:var(--bg); color:var(--fg); }
   .wrap { max-width:1024px; margin:0 auto; padding:14px; }
-  nav { display:flex; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--line); }
+  nav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; border-bottom:1px solid var(--line); }
   nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
     text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
   nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
@@ -43,14 +43,26 @@
   #log.show { display:block; }
   #log .e { color:var(--err); }
   #log .w { color:var(--warn); }
+  .theme-toggle { background:transparent; border:1px solid var(--line); color:var(--muted);
+    padding:6px 10px; border-radius:6px; font-size:.78rem; cursor:pointer; margin-left:8px; }
+  .theme-toggle:hover { color:var(--fg); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <nav>
-    <a href="/">Setup</a>
+    <a href="/">Home</a>
+    <a href="/live" class="active">Live</a>
     <a href="/stats">Stats</a>
-    <a href="/live" class="active" style="color:#fff;">Live</a>
+    <a href="/image">Image</a>
+    <a href="/osd">OSD</a>
+    <a href="/mask">Privacy</a>
+    <a href="/motion">Motion</a>
+    <a href="/rec">Rec</a>
+    <a href="/talk">Talk</a>
+    <a href="/config">Settings</a>
+    <a href="/auth">Auth</a>
+    <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
   </nav>
 
   <div class="video-wrap">
@@ -84,6 +96,12 @@
 </div>
 
 <script>
+  (function(){ var k='gc3-theme', s=localStorage.getItem(k); if(s)document.documentElement.classList.add('theme-'+s); })();
+  document.getElementById('themeToggle').onclick=function(){
+    var h=document.documentElement, d=h.classList.contains('theme-dark')||(!h.classList.contains('theme-light')&&matchMedia('(prefers-color-scheme:dark)').matches);
+    h.classList.remove('theme-dark','theme-light'); h.classList.add(d?'theme-light':'theme-dark');
+    localStorage.setItem('gc3-theme', d?'light':'dark');
+  };
 const $ = id => document.getElementById(id);
 const v = $('v'), overlay = $('overlay'), log = $('log');
 

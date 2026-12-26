@@ -29,7 +29,7 @@
     background:var(--bg); color:var(--fg); }
   .wrap { max-width:680px; margin:0 auto; padding:18px; }
 
-  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line);
+  nav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line);
     align-items:center; }
   nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
     text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
@@ -123,16 +123,17 @@
 <body>
 <div class="wrap">
   <nav>
-    <a href="/">Wifi</a>
+    <a href="/">Home</a>
+    <a href="/live">Live</a>
     <a href="/stats">Stats</a>
-    <a href="/config">Settings</a>
     <a href="/image">Image</a>
+    <a href="/osd">OSD</a>
     <a href="/mask" class="active">Privacy</a>
     <a href="/motion">Motion</a>
-    
     <a href="/rec">Rec</a>
-    <a href="/osd">OSD</a>
-    <a href="/talk">Talk</a><a href="/auth">Auth</a>
+    <a href="/talk">Talk</a>
+    <a href="/config">Settings</a>
+    <a href="/auth">Auth</a>
     <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
   </nav>
 
