@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recordings – GC3-FullFW</title>
+<style>
+  :root { --fg:#1a1a1a; --bg:#fafafa; --card:#fff; --line:#e5e7eb;
+    --muted:#6b7280; --accent:#2563eb; --ok:#059669; --err:#dc2626;
+    --warn:#d97706; --input-bg:#fff; --input-fg:#111; }
+  @media (prefers-color-scheme: dark) { :root:not(.theme-light) {
+    --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; } }
+  html.theme-dark { --fg:#e5e7eb; --bg:#0b0b0d; --card:#15171c; --line:#1f2937;
+    --muted:#9ca3af; --accent:#60a5fa; --ok:#34d399; --err:#f87171;
+    --warn:#fbbf24; --input-bg:#1f2937; --input-fg:#e5e7eb; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+    background:var(--bg); color:var(--fg); }
+  .wrap { max-width:680px; margin:0 auto; padding:18px; }
+  nav { display:flex; gap:6px; margin-bottom:18px; border-bottom:1px solid var(--line); align-items:center; }
+  nav a { flex:1; text-align:center; padding:10px 6px; font-size:.85rem;
+    text-decoration:none; color:var(--muted); border-bottom:2px solid transparent; }
+  nav a.active { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  .theme-toggle { background:transparent; border:1px solid var(--line); color:var(--muted);
+    padding:6px 10px; border-radius:6px; font-size:.78rem; cursor:pointer; margin-left:8px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
+  .group { background:var(--card); border:1px solid var(--line); border-radius:10px;
+    padding:14px 16px; margin-bottom:12px; }
+  .group h2 { font-size:.95rem; margin:0 0 10px; font-weight:600; }
+  .row-input { display:flex; flex-direction:column; gap:6px; padding:8px 0; }
+  .row-input > label { font-size:.88rem; color:var(--muted); }
+  .row-input input[type=number] { width:100%; padding:10px 12px; font-size:.95rem; background:var(--input-bg);
+    color:var(--input-fg); border:1px solid var(--line); border-radius:8px; }
+  .chk { display:flex; align-items:center; gap:8px; padding:8px 0; font-size:.9rem; }
+  .actions { display:flex; gap:8px; margin-top:14px; }
+  button.btn { flex:1; padding:11px; border:none; border-radius:8px; font-size:.95rem; font-weight:600; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; }
+  button.secondary { background:transparent; border:1px solid var(--line); color:var(--fg); }
+  #msg { margin-top:12px; font-size:.88rem; min-height:1.2em; }
+  #msg.ok { color:var(--ok); } #msg.err { color:var(--err); }
+  video { width:100%; aspect-ratio:16/9; background:#000; border-radius:10px; display:block; }
+  .clip { display:flex; align-items:center; gap:8px; padding:9px 0; font-size:.88rem; }
+  .clip + .clip { border-top:1px dashed var(--line); }
+  .clip .meta { flex:1; min-width:0; }
+  .clip .meta .n { font-variant-numeric:tabular-nums; }
+  .clip .meta .s { color:var(--muted); font-size:.8rem; }
+  .clip button, .clip a.act { padding:6px 10px; border-radius:6px; font-size:.8rem; cursor:pointer;
+    text-decoration:none; border:1px solid var(--line); color:var(--fg); background:transparent; }
+  .clip a.act { color:var(--accent); }
+  .empty { color:var(--muted); font-size:.88rem; padding:8px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a href="/">Wifi</a>
+    <a href="/stats">Stats</a>
+    <a href="/config">Settings</a>
+    <a href="/image">Image</a>
+    <a href="/mask">Privacy</a>
+    <a href="/motion">Motion</a>
+    <a href="/rec" class="active">Rec</a>
+    <a href="/osd">OSD</a>
+    <a href="/talk">Talk</a><a href="/auth">Auth</a>
+    <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
+  </nav>
+
+  <h1>Recordings</h1>
+  <div class="sub">Motion clips (.ts) saved to the SD card, with pre- and post-roll around each event.</div>
+
+  <div class="group">
+    <h2>Settings</h2>
+    <div class="chk"><input type="checkbox" id="enable"><label for="enable">Record a clip on motion start (needs an SD card)</label></div>
+    <div class="row-input"><label for="pre">Pre-roll before motion (seconds)</label>
+      <input type="number" id="pre" min="0" max="30" value="5"></div>
+    <div class="row-input"><label for="post">Post-roll after motion stops (seconds)</label>
+      <input type="number" id="post" min="0" max="120" value="15"></div>
+    <div class="actions"><button class="btn primary" id="save" type="button">Save</button></div>
+    <div id="msg"></div>
+    <div class="sub" id="sdstatus" style="margin-top:8px"></div>
+  </div>
+
+  <div class="group">
+    <h2>Player</h2>
+    <video id="player" controls playsinline></video>
+    <div class="sub" id="playing" style="margin-top:8px"></div>
+  </div>
+
+  <div class="group">
+    <h2>Clips <span id="count" style="color:var(--muted);font-weight:400"></span></h2>
+    <div id="list"><div class="empty">Loading…</div></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>
+<script>
+  (function(){ var k='gc3-theme', s=localStorage.getItem(k); if(s)document.documentElement.classList.add('theme-'+s); })();
+  document.getElementById('themeToggle').onclick=function(){
+    var h=document.documentElement, d=h.classList.contains('theme-dark')||(!h.classList.contains('theme-light')&&matchMedia('(prefers-color-scheme:dark)').matches);
+    h.classList.remove('theme-dark','theme-light'); h.classList.add(d?'theme-light':'theme-dark');
+    localStorage.setItem('gc3-theme', d?'light':'dark');
+  };
+  var $=function(id){return document.getElementById(id);};
+
+  function fmtSize(b){ if(b>=1048576)return (b/1048576).toFixed(1)+' MB'; if(b>=1024)return (b/1024).toFixed(0)+' KB'; return b+' B'; }
+  function fmtTime(t){ var d=new Date(t*1000); return d.toLocaleString(); }
+
+  var player=null;
+  function play(name){
+    var v=$('player');
+    if(player){ try{player.destroy();}catch(e){} player=null; }
+    $('playing').textContent='Playing '+name;
+    if(window.mpegts && mpegts.isSupported()){
+      player=mpegts.createPlayer({type:'mpegts', url:'/rec/'+name, isLive:false});
+      player.attachMediaElement(v); player.load();
+      v.play().catch(function(){});
+    } else {
+      // fallback: let the browser try (works in Safari for TS), else download
+      v.src='/rec/'+name; v.play().catch(function(){ window.location='/rec/'+name; });
+    }
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+
+  function del(name){
+    if(!confirm('Delete '+name+'?')) return;
+    var p=new URLSearchParams(); p.set('name',name);
+    fetch('/api/rec/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+      .then(function(r){return r.json();}).then(function(){ load(); });
+  }
+
+  function load(){
+    fetch('/api/rec/list').then(function(r){return r.json();}).then(function(a){
+      a.sort(function(x,y){ return y.name.localeCompare(x.name); });  // newest first
+      $('count').textContent = a.length ? '('+a.length+')' : '';
+      var el=$('list');
+      if(!a.length){ el.innerHTML='<div class="empty">No clips yet.</div>'; return; }
+      el.innerHTML='';
+      a.forEach(function(c){
+        var row=document.createElement('div'); row.className='clip';
+        var meta=document.createElement('div'); meta.className='meta';
+        meta.innerHTML='<div class="n">'+c.name+'</div><div class="s">'+fmtSize(c.size)+' · '+fmtTime(c.mtime)+'</div>';
+        var bPlay=document.createElement('button'); bPlay.textContent='Play'; bPlay.onclick=function(){play(c.name);};
+        var aDl=document.createElement('a'); aDl.className='act'; aDl.textContent='Download'; aDl.href='/rec/'+c.name; aDl.setAttribute('download','');
+        var bDel=document.createElement('button'); bDel.textContent='Delete'; bDel.onclick=function(){del(c.name);};
+        row.appendChild(meta); row.appendChild(bPlay); row.appendChild(aDl); row.appendChild(bDel);
+        el.appendChild(row);
+      });
+    }).catch(function(){ $('list').innerHTML='<div class="empty">Could not load clips.</div>'; });
+  }
+
+  function applyCfg(d){
+    $('enable').checked=!!d.enable; $('pre').value=d.pre; $('post').value=d.post;
+  }
+  var prevSd=null;
+  function renderStatus(d){
+    var s=$('sdstatus'); var rec=d.recording?' · <span style="color:var(--err)">● recording</span>':'';
+    if(!d.sd){ s.innerHTML='<span style="color:var(--err)">No SD card — clips can\u2019t be saved.</span>'; }
+    else { s.innerHTML='SD: '+d.free_mb+' MB free'+rec; }
+    if(prevSd===false && d.sd){ load(); }   /* card came back -> refresh clips */
+    prevSd=!!d.sd;
+  }
+  fetch('/api/rec/config').then(function(r){return r.json();}).then(function(d){ applyCfg(d); renderStatus(d); });
+  function pollStatus(){ fetch('/api/rec/config').then(function(r){return r.json();}).then(renderStatus).catch(function(){}); }
+  setInterval(pollStatus, 5000);
+  $('save').onclick=function(){
+    var p=new URLSearchParams();
+    p.set('enable',$('enable').checked?'1':'0'); p.set('pre',$('pre').value); p.set('post',$('post').value);
+    fetch('/api/rec/config',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+      .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; });
+  };
+  load();
+</script>
+</body>
+</html>

@@ -76,6 +76,7 @@
 #include <sys/reboot.h>
 
 #include "ipcd.h"
+#include "recorder.h"
 
 /* ====================================================================== */
 /* Anyka SDK v330 — types & function prototypes (reverse-engineered)      */
@@ -890,6 +891,10 @@ static void *stream_worker(void *arg)
      * RTSP clients want anyway). */
     ak_venc_request_idr(s->venc_id);
 
+    /* The motion-clip recorder records the main stream. Start it once, here,
+     * where the main stream's fps is known (idempotent). */
+    if (s->idx == 0) recorder_init(s->fps);
+
     /* 5) Pull loop. The encoder produces Annex-B framed bitstream
      *    (i.e. NAL units separated by start codes 00 00 00 01 or
      *    00 00 01). We parse each VENC output buffer into a list of
@@ -982,6 +987,10 @@ static void *stream_worker(void *arg)
                 stats_record_frame(s->idx, (uint32_t)vs.len,
                                    kind == RTSP_AU_IDR,
                                    pr != 0);
+
+                /* Feed the main stream to the motion-clip recorder. */
+                if (s->idx == 0)
+                    recorder_feed(vs.data, vs.len, kind == RTSP_AU_IDR);
             }
 
             total_bytes  += vs.len;

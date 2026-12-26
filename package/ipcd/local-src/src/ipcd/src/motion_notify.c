@@ -43,6 +43,7 @@ static int  g_snap_en       = 0;
 static char g_snap_dir[80]  = "/tmp/sd/motion";
 static int  g_sound_en      = 0;               /* speak on motion start */
 static char g_sound_lang[8] = "de";            /* announcement language */
+static int  g_tg_en         = 1;               /* Telegram on/off (keeps token/chat) */
 static char g_tg_token[64]  = "";              /* Telegram bot token, empty=off */
 static char g_tg_chat[32]   = "";              /* Telegram chat id */
 static char g_tg_caption[80]= "";              /* caption; empty=auto */
@@ -62,6 +63,8 @@ void motion_cfg_mqtt_topic(const char *v){ CPY(g_mqtt_topic, v); }
 void motion_cfg_snap(int v)              { g_snap_en = v ? 1 : 0; }
 void motion_cfg_sound_en(int v)          { g_sound_en = v ? 1 : 0; }
 void motion_cfg_sound_lang(const char *v){ CPY(g_sound_lang, v); }
+void motion_cfg_tg_en(int v)             { g_tg_en = v ? 1 : 0; }
+int         motion_cfg_get_tg_en(void)   { return g_tg_en; }
 void motion_cfg_tg_token(const char *v)  { CPY(g_tg_token, v); }
 void motion_cfg_tg_chat(const char *v)   { CPY(g_tg_chat, v); }
 void motion_cfg_tg_caption(const char *v){ CPY(g_tg_caption, v); }
@@ -429,7 +432,7 @@ static void process_job(const struct job *j)
     if (mqtt_en)    do_mqtt(j->on);
     if (snap_en && j->on) do_snapshot(j->t);   /* snapshot on motion START only */
     if (sound_en && j->on) do_sound();         /* announce on motion START only */
-    if (tg_token[0] && tg_chat[0] && j->on)    /* Telegram on motion START only */
+    if (g_tg_en && tg_token[0] && tg_chat[0] && j->on)   /* Telegram on motion START only */
         do_telegram(j->t, tg_token, tg_chat, tg_caption);
 }
 
@@ -452,7 +455,7 @@ void motion_notify(int on)
 {
     /* nothing to do? skip */
     if (!g_webhook[0] && !g_mqtt_en && !g_snap_en && !g_sound_en &&
-        !(g_tg_token[0] && g_tg_chat[0])) return;
+        !(g_tg_en && g_tg_token[0] && g_tg_chat[0])) return;
 
     pthread_mutex_lock(&g_mq_lock);
     if (!g_mq_started) {

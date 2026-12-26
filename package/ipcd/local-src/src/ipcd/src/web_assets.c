@@ -33,6 +33,7 @@
 #include "web_blobs/motion_html.h"
 #include "web_blobs/osd_html.h"
 #include "web_blobs/talk_html.h"
+#include "web_blobs/rec_html.h"
 
 /* xxd -i emits arrays named after the input filename, with hyphens
  * mapped to underscores. We define expected symbols here for clarity
@@ -70,6 +71,7 @@ static const struct {
     { "motion.html", "text/html; charset=utf-8", motion_html, &motion_html_len },
     { "osd.html",    "text/html; charset=utf-8", osd_html,    &osd_html_len },
     { "talk.html",   "text/html; charset=utf-8", talk_html,   &talk_html_len },
+    { "rec.html",    "text/html; charset=utf-8", rec_html,    &rec_html_len },
 };
 static const int REG_N = sizeof(REG) / sizeof(REG[0]);
 

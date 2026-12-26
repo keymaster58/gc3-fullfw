@@ -38,6 +38,7 @@
 #include <pthread.h>
 
 #include "ipcd.h"
+#include "recorder.h"
 
 /* ============================================================ */
 /* SDK extern for motion stats — same as cap_pipeline.c uses    */
@@ -457,7 +458,7 @@ static void *motion_thread(void *arg)
                 g_motion_state = 1;
                 fprintf(stderr, "[md] motion ON (level=%lu permille)%s\n", level,
                         g_md_armed ? "" : " [actions disabled]");
-                if (g_md_armed) { push_event_all(1); motion_notify(1); }
+                if (g_md_armed) { push_event_all(1); motion_notify(1); recorder_on_motion(1); }
             }
         } else {
             below++; above = 0;
@@ -465,7 +466,7 @@ static void *motion_thread(void *arg)
                 curr_state = 0;
                 g_motion_state = 0;
                 fprintf(stderr, "[md] motion OFF\n");
-                if (g_md_armed) { push_event_all(0); motion_notify(0); }
+                if (g_md_armed) { push_event_all(0); motion_notify(0); recorder_on_motion(0); }
             }
         }
         usleep(MD_POLL_MS * 1000);

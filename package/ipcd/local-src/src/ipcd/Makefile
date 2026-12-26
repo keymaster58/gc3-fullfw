@@ -146,7 +146,9 @@ C_SOURCES := \
     $(SRC_DIR)/rtsp_server.c    \
     $(SRC_DIR)/onvif_ptz.c      \
     $(SRC_DIR)/ptz_motor.c      \
-    $(SRC_DIR)/tls_client.c
+    $(SRC_DIR)/tls_client.c      \
+    $(SRC_DIR)/ts_mux.c          \
+    $(SRC_DIR)/recorder.c
 
 OBJS := $(C_SOURCES:.c=.o)
 

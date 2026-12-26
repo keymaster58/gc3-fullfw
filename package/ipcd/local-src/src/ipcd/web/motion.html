@@ -73,6 +73,7 @@
     <a href="/mask">Privacy</a>
     <a href="/motion" class="active">Motion</a>
     
+    <a href="/rec">Rec</a>
     <a href="/osd">OSD</a>
     <a href="/talk">Talk</a><a href="/auth">Auth</a>
     <button class="theme-toggle" id="themeToggle" type="button">🌓</button>
@@ -158,6 +159,7 @@
   <div class="group">
     <h2>Telegram</h2>
     <div class="sub">Sends a snapshot to a Telegram chat on motion start (over TLS, min. 30 s apart). Create a bot with @BotFather for the token, and get your chat id from @userinfobot.</div>
+    <div class="chk"><input type="checkbox" id="tg_en"><label for="tg_en">Enable Telegram (token/chat below are kept when off)</label></div>
     <div class="row-input"><label for="tg_token">Bot token (leave blank to keep)</label>
       <input type="password" id="tg_token" placeholder="123456789:AA..."></div>
     <div class="row-input"><label for="tg_chat">Chat id (empty = off)</label>
@@ -234,7 +236,7 @@ function load(){
     $('mqtt_topic').value=d.mqtt_topic||'gc3/motion'; $('snap').checked=!!d.snap;
     zonesLoad(d.zones||'');
     $('armed').checked=(d.armed!==0); $('sound_en').checked=!!d.sound_en; $('sound_lang').value=d.sound_lang||'de';
-    $('tg_chat').value=d.tg_chat||''; $('tg_caption').value=d.tg_caption||'';
+    $('tg_en').checked=(d.tg_en!==0); $('tg_chat').value=d.tg_chat||''; $('tg_caption').value=d.tg_caption||'';
     $('tg_token').placeholder=d.tg_set?'(token set — leave blank to keep)':'123456789:AA...';
   }).catch(function(){});
 }
@@ -254,6 +256,7 @@ $('save').onclick=function(){
   p.set('mqtt_topic',$('mqtt_topic').value); p.set('snap',$('snap').checked?'1':'0');
   p.set('zones',zonesCsv());
   p.set('armed',$('armed').checked?'1':'0'); p.set('sound_en',$('sound_en').checked?'1':'0'); p.set('sound_lang',$('sound_lang').value);
+  p.set('tg_en',$('tg_en').checked?'1':'0');
   if($('tg_token').value) p.set('tg_token',$('tg_token').value);
   p.set('tg_chat',$('tg_chat').value); p.set('tg_caption',$('tg_caption').value);
   fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})

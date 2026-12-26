@@ -35,7 +35,9 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 
+#include <dirent.h>
 #include "ipcd.h"
+#include "recorder.h"
 
 /* ---------------------------------------------------------------- */
 /* Capture restart helper                                           */
@@ -341,6 +343,24 @@ static void serve_asset(int fd, const char *name)
     }
     send_response(fd, 200, "OK", buf.ctype, buf.data, buf.len, NULL);
     web_release(&buf);
+}
+
+/* A recording file name is safe iff it is a bare basename of [0-9A-Za-z._-],
+ * contains no "..", and ends in ".ts". Guards the /rec/ download + delete
+ * handlers against path traversal. */
+static int rec_name_ok(const char *n)
+{
+    size_t l = n ? strlen(n) : 0;
+    if (l < 4 || l > 48) return 0;
+    if (strcmp(n + l - 3, ".ts") != 0) return 0;
+    if (strstr(n, "..")) return 0;
+    for (size_t i = 0; i < l; i++) {
+        char c = n[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+              (c >= 'a' && c <= 'z') || c == '.' || c == '_' || c == '-'))
+            return 0;
+    }
+    return 1;
 }
 
 /* ---------------------------------------------------------------- */
@@ -702,6 +722,9 @@ static void handle_conn(int fd)
     else if (is_get && (!strcmp(path, "/motion") || !strcmp(path, "/motion.html"))) {
         serve_asset(fd, "motion.html");
     }
+    else if (is_get && (!strcmp(path, "/rec") || !strcmp(path, "/rec.html"))) {
+        serve_asset(fd, "rec.html");
+    }
     else if (is_get && (!strcmp(path, "/osd") || !strcmp(path, "/osd.html"))) {
         serve_asset(fd, "osd.html");
     }
@@ -866,7 +889,7 @@ static void handle_conn(int fd)
             "\"mqtt_user\":\"%s\",\"mqtt_topic\":\"%s\",\"snap\":%d,"
             "\"zones\":\"%s\",\"level\":%d,\"cell_thr\":%d,"
             "\"sound_en\":%d,\"sound_lang\":\"%s\","
-            "\"tg_chat\":\"%s\",\"tg_caption\":\"%s\",\"tg_set\":%d,\"armed\":%d}",
+            "\"tg_en\":%d,\"tg_chat\":\"%s\",\"tg_caption\":\"%s\",\"tg_set\":%d,\"armed\":%d}",
             motion_get_state(), motion_get_threshold(),
             motion_cfg_get_name(), motion_cfg_get_webhook(),
             motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
@@ -874,6 +897,7 @@ static void handle_conn(int fd)
             motion_cfg_get_mqtt_topic(), motion_cfg_get_snap(),
             motion_zones_get(), motion_get_level(), motion_get_cell_thr(),
             motion_cfg_get_sound_en(), motion_cfg_get_sound_lang(),
+            motion_cfg_get_tg_en(),
             motion_cfg_get_tg_chat(), motion_cfg_get_tg_caption(),
             motion_cfg_get_tg_token()[0] ? 1 : 0,
             motion_get_armed());
@@ -928,6 +952,9 @@ static void handle_conn(int fd)
         /* Telegram: only overwrite the token when a new one is supplied, so
          * saving the form with the token field left blank keeps the stored
          * one (the UI never echoes the secret back). chat/caption clear-able. */
+        if (form_get(body, "tg_en", v, sizeof(v)) == 0 && v[0]) {
+            motion_cfg_tg_en(atoi(v)); cfg_put("mo_tg_en", v);
+        }
         if (form_get(body, "tg_token", v, sizeof(v)) == 0 && v[0]) {
             motion_cfg_tg_token(v); cfg_put("mo_tg_token", v);
         }
@@ -941,6 +968,93 @@ static void handle_conn(int fd)
             motion_set_armed(atoi(v)); cfg_put("md_armed", v);
         }
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
+    }
+    else if (is_get && !strcmp(path, "/api/rec/config")) {
+        char json[160];
+        snprintf(json, sizeof(json),
+                 "{\"enable\":%d,\"pre\":%d,\"post\":%d,\"sd\":%d,\"free_mb\":%lu,\"recording\":%d}",
+                 recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
+                 recorder_sd_present(), recorder_sd_free_mb(), recorder_is_recording());
+        send_json(fd, json);
+    }
+    else if (is_post && !strcmp(path, "/api/rec/config")) {
+        g_save_err = 0;
+        const char *body = buf + header_len;
+        char v[64];
+        if (form_get(body, "enable", v, sizeof(v)) == 0 && v[0]) {
+            recorder_set_enable(atoi(v)); cfg_put("rec_enable", v);
+        }
+        if (form_get(body, "pre", v, sizeof(v)) == 0 && v[0]) {
+            recorder_set_pre(atoi(v)); cfg_put("rec_pre", v);
+        }
+        if (form_get(body, "post", v, sizeof(v)) == 0 && v[0]) {
+            recorder_set_post(atoi(v)); cfg_put("rec_post", v);
+        }
+        if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
+    }
+    else if (is_get && !strcmp(path, "/api/rec/list")) {
+        /* JSON: [{"name","size","mtime"}...], newest handling left to the UI */
+        char *json = malloc(16384);
+        if (!json) { send_text(fd, 500, "ERR", "oom\n"); return 0; }
+        size_t off = 0;
+        off += snprintf(json + off, 16384 - off, "[");
+        DIR *d = opendir("/tmp/sd/rec");
+        int first = 1;
+        if (d) {
+            struct dirent *e;
+            while ((e = readdir(d)) && off < 15500) {
+                if (!rec_name_ok(e->d_name)) continue;
+                char p[160]; snprintf(p, sizeof(p), "/tmp/sd/rec/%s", e->d_name);
+                struct stat st;
+                if (stat(p, &st) != 0) continue;
+                off += snprintf(json + off, 16384 - off,
+                    "%s{\"name\":\"%s\",\"size\":%ld,\"mtime\":%ld}",
+                    first ? "" : ",", e->d_name, (long)st.st_size, (long)st.st_mtime);
+                first = 0;
+            }
+            closedir(d);
+        }
+        off += snprintf(json + off, 16384 - off, "]");
+        send_json(fd, json);
+        free(json);
+    }
+    else if (is_post && !strcmp(path, "/api/rec/delete")) {
+        const char *body = buf + header_len;
+        char name[64];
+        if (form_get(body, "name", name, sizeof(name)) == 0 && rec_name_ok(name)) {
+            char p[160]; snprintf(p, sizeof(p), "/tmp/sd/rec/%s", name);
+            if (unlink(p) == 0) send_json(fd, "{\"ok\":true}");
+            else send_text(fd, 404, "Not Found", "no such clip\n");
+        } else {
+            send_text(fd, 400, "Bad Request", "bad name\n");
+        }
+    }
+    else if (is_get && !strncmp(path, "/rec/", 5)) {
+        const char *name = path + 5;
+        if (!rec_name_ok(name)) { send_text(fd, 400, "Bad Request", "bad name\n"); return 0; }
+        char p[160]; snprintf(p, sizeof(p), "/tmp/sd/rec/%s", name);
+        int rf = open(p, O_RDONLY);
+        if (rf < 0) { send_text(fd, 404, "Not Found", "no such clip\n"); return 0; }
+        struct stat st; fstat(rf, &st);
+        char hdr[256];
+        int hn = snprintf(hdr, sizeof(hdr),
+            "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\n"
+            "Content-Length: %ld\r\nAccept-Ranges: none\r\n"
+            "Content-Disposition: inline; filename=\"%s\"\r\nConnection: close\r\n\r\n",
+            (long)st.st_size, name);
+        /* Stream from the heap: connection threads have only 64 KB of stack,
+         * so a large on-stack buffer here overflows it and resets the socket
+         * (which breaks both the download and the in-page player). */
+        size_t CB = 16384;
+        char *cbuf = malloc(CB);
+        if (cbuf && writeall(fd, hdr, (size_t)hn) == 0) {   /* writeall: 0 = ok */
+            ssize_t cn;
+            while ((cn = read(rf, cbuf, CB)) > 0) {
+                if (writeall(fd, cbuf, (size_t)cn) != 0) break;   /* 0 = all sent */
+            }
+        }
+        free(cbuf);
+        close(rf);
     }
     else if (is_get && !strcmp(path, "/api/osd")) {
         char json[640];

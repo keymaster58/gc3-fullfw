@@ -1,6 +1,24 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.3.0-gc3-fullfw (ipcd `1.3.0-gc3-fullfw`)
+**Version:** 1.4.0-gc3-fullfw (ipcd `1.4.0-gc3-fullfw`)
+
+## New in 1.4.0 — motion recording to SD
+
+- **Motion-triggered clips to the SD card** as MPEG-TS (`.ts`): the main 1080p
+  stream is recorded with configurable pre-roll (default 5 s) and post-roll
+  (default 15 s) around each motion event. A dedicated writer thread keeps SD
+  I/O off the capture path; the pre-roll comes from an in-RAM ring buffer.
+- **Recordings page** (new "Rec" tab): enable/pre/post settings, an in-browser
+  player (MPEG-TS via mpegts.js), and a file manager to play, download and
+  delete clips. Shows live SD status and free space.
+- **Automatic rotation:** the oldest clips are deleted to keep ≥ 50 MB free.
+- **SD robustness:** a write failure (card full or pulled mid-clip) closes the
+  clip cleanly and discards an unusable (too-small) file; a clip is never
+  started below 8 MB free. SD presence is detected read-only (no extra writes).
+- **SD hotplug:** the card can be swapped at runtime — a monitor mounts it on
+  insertion and unmounts the stale mount on removal, no reboot needed.
+
+## New in 1.3.0 — TLS, Telegram, DNS, fewer false motion events
 
 ## New in 1.3.0 — TLS, Telegram, DNS, fewer false motion events
 

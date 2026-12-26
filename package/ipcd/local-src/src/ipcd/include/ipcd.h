@@ -27,7 +27,7 @@
 /* Version, exposed across modules. Overridable from the Makefile
  * for git-based version stamping. */
 #ifndef IPCD_VERSION
-#define IPCD_VERSION "1.3.0-gc3-fullfw"
+#define IPCD_VERSION "1.4.0-gc3-fullfw"
 #endif
 
 /* ---------------------------------------------------------------- */
@@ -619,6 +619,8 @@ const char *motion_cfg_get_mqtt_topic(void);
 int         motion_cfg_get_snap(void);
 void        motion_cfg_sound_en(int v);
 void        motion_cfg_sound_lang(const char *v);
+void        motion_cfg_tg_en(int v);
+int         motion_cfg_get_tg_en(void);
 void        motion_cfg_tg_token(const char *v);
 void        motion_cfg_tg_chat(const char *v);
 void        motion_cfg_tg_caption(const char *v);

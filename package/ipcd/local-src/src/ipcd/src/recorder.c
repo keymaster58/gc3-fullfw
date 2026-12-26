@@ -1,0 +1,305 @@
+/* recorder.c — see include/recorder.h. */
+
+#include "recorder.h"
+#include "ts_mux.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <dirent.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+
+#define REC_SD        "/tmp/sd"
+#define REC_DIR       "/tmp/sd/rec"
+#define Q_MAX         90             /* AUs buffered feed -> writer */
+#define RING_MAX      160            /* pre-roll ring capacity (AUs) */
+#define RING_BYTES    (4u*1024*1024) /* pre-roll ring byte cap */
+#define MAX_CLIP_S    300            /* hard cap on a single clip */
+#define MIN_FREE_MB   50             /* rotate oldest clips below this */
+
+typedef struct { uint8_t *buf; size_t len; int key; } au_t;
+
+/* config (guarded by g_lock) */
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_enable = 0, g_pre_s = 5, g_post_s = 15, g_fps = 15;
+
+/* feed -> writer queue */
+static au_t          g_q[Q_MAX];
+static int           g_qh = 0, g_qn = 0;
+static pthread_mutex_t g_q_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_q_cv   = PTHREAD_COND_INITIALIZER;
+
+/* motion state (atomic-ish, set from motion thread) */
+static volatile int    g_req_start = 0;
+static volatile time_t g_stop_deadline = 0;   /* 0 = not scheduled */
+static volatile int    g_recording = 0;       /* a clip is currently open */
+
+static int g_started = 0;
+
+#define MIN_OPEN_MB   8            /* refuse to start a clip below this free */
+
+/* ---- config accessors ---- */
+void recorder_set_enable(int on){ pthread_mutex_lock(&g_lock); g_enable = on?1:0; pthread_mutex_unlock(&g_lock); }
+void recorder_set_pre(int s){ if(s<0)s=0; if(s>30)s=30; pthread_mutex_lock(&g_lock); g_pre_s=s; pthread_mutex_unlock(&g_lock); }
+void recorder_set_post(int s){ if(s<0)s=0; if(s>120)s=120; pthread_mutex_lock(&g_lock); g_post_s=s; pthread_mutex_unlock(&g_lock); }
+int  recorder_get_enable(void){ return g_enable; }
+int  recorder_get_pre(void){ return g_pre_s; }
+int  recorder_get_post(void){ return g_post_s; }
+
+/* ---- feed from the capture loop (stream 0) ---- */
+void recorder_feed(const uint8_t *annexb, size_t len, int is_key)
+{
+    if (!g_enable || !g_started || !annexb || len == 0) return;
+    uint8_t *copy = malloc(len);
+    if (!copy) return;
+    memcpy(copy, annexb, len);
+
+    pthread_mutex_lock(&g_q_lock);
+    if (g_qn == Q_MAX) {                 /* overflow: drop oldest, never block */
+        free(g_q[g_qh].buf);
+        g_qh = (g_qh + 1) % Q_MAX; g_qn--;
+    }
+    int t = (g_qh + g_qn) % Q_MAX;
+    g_q[t].buf = copy; g_q[t].len = len; g_q[t].key = is_key ? 1 : 0;
+    g_qn++;
+    pthread_cond_signal(&g_q_cv);
+    pthread_mutex_unlock(&g_q_lock);
+}
+
+void recorder_on_motion(int on)
+{
+    if (on) { g_req_start = 1; g_stop_deadline = 0; }        /* cancel pending stop */
+    else    { g_stop_deadline = time(NULL) + recorder_get_post(); }
+}
+
+/* ---- SD helpers ---- */
+/* True only if a card is actually MOUNTED at /tmp/sd and writable. A plain
+ * access(W_OK) check is not enough: when the SD is pulled the mount goes away
+ * and /tmp/sd falls back to a writable dir on the RAM fs, which would falsely
+ * look "present" (with RAM free space). So require /tmp/sd to live on a
+ * different filesystem than its parent /tmp, i.e. be a real mount point. */
+/* Card block device present? The kernel adds/removes it on insert/eject. */
+static int sd_dev_present(void)
+{
+    return access("/dev/mmcblk0p1", F_OK) == 0 || access("/dev/mmcblk0", F_OK) == 0;
+}
+
+/* Is a filesystem actually mounted at /tmp/sd (vs the RAM-fs fallback)? */
+static int sd_mounted(void)
+{
+    struct stat a, b;
+    if (stat(REC_SD, &a) != 0 || !S_ISDIR(a.st_mode)) return 0;
+    if (stat("/tmp", &b) != 0) return 0;
+    return a.st_dev != b.st_dev;
+}
+
+/* Read-only, no SD writes: a card is usable only if present AND mounted. */
+static int sd_ready(void)
+{
+    return sd_dev_present() && sd_mounted();
+}
+
+/* SD hotplug monitor: the firmware only mounts the card at boot (S06sdlog), so
+ * without this a card swapped at runtime wouldn't be picked up. We poll the
+ * block device and mount it when it appears / lazily unmount the stale mount
+ * when it's pulled. mount options match the boot mount (vfat, sync). */
+static void *sd_monitor_loop(void *arg)
+{
+    (void)arg;
+    time_t last_try = 0;
+    for (;;) {
+        sleep(3);
+        int dev = sd_dev_present();
+        int mnt = sd_mounted();
+        if (dev && !mnt) {
+            time_t now = time(NULL);
+            if (now - last_try >= 5) {          /* throttle mount attempts */
+                last_try = now;
+                mkdir(REC_SD, 0755);
+                const char *d = (access("/dev/mmcblk0p1", F_OK) == 0)
+                                ? "/dev/mmcblk0p1" : "/dev/mmcblk0";
+                char cmd[128];
+                snprintf(cmd, sizeof(cmd),
+                         "mount -t vfat -o sync %s %s 2>/dev/null", d, REC_SD);
+                if (system(cmd) == 0)
+                    fprintf(stderr, "[rec] SD card mounted (%s)\n", d);
+            }
+        } else if (!dev && mnt) {
+            if (system("umount -l " REC_SD " 2>/dev/null") == 0)
+                fprintf(stderr, "[rec] SD card removed — unmounted\n");
+        }
+    }
+    return NULL;
+}
+
+static unsigned long free_mb(void)
+{
+    struct statvfs vf;
+    if (statvfs(REC_SD, &vf) != 0) return 0;
+    return (unsigned long)((vf.f_bavail * (unsigned long long)vf.f_frsize) / (1024*1024));
+}
+
+/* status for the web UI */
+int recorder_sd_present(void)   { return sd_ready(); }
+unsigned long recorder_sd_free_mb(void) { return sd_ready() ? free_mb() : 0; }
+int recorder_is_recording(void) { return g_recording; }
+
+/* Delete oldest clips until free space is above MIN_FREE_MB (names are
+ * timestamped, so lexicographically smallest == oldest). */
+static void rotate_if_low(void)
+{
+    for (int guard = 0; guard < 1000 && free_mb() < MIN_FREE_MB; guard++) {
+        DIR *d = opendir(REC_DIR);
+        if (!d) return;
+        char oldest[64]; oldest[0] = 0;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            size_t l = strlen(e->d_name);
+            if (l < 4 || strcmp(e->d_name + l - 3, ".ts") != 0) continue;
+            if (!oldest[0] || strcmp(e->d_name, oldest) < 0)
+                snprintf(oldest, sizeof(oldest), "%s", e->d_name);
+        }
+        closedir(d);
+        if (!oldest[0]) return;              /* nothing to delete */
+        char path[128]; snprintf(path, sizeof(path), "%s/%s", REC_DIR, oldest);
+        if (unlink(path) != 0) return;
+        fprintf(stderr, "[rec] rotated out %s (low space)\n", oldest);
+    }
+}
+
+/* Close the open clip. A normal close keeps the file; a clip that failed to
+ * write (SD full / card pulled) or came out too small to hold real video is
+ * deleted so we never leave an unusable/corrupt file behind. */
+static void close_clip(ts_mux **mux, char *path)
+{
+    if (!*mux) return;
+    long n = ts_mux_close(*mux);
+    *mux = NULL;
+    struct stat st;
+    if (path[0] && (n < 0 || (stat(path, &st) == 0 && st.st_size < 65536))) {
+        unlink(path);
+        fprintf(stderr, "[rec] discarded unusable clip (%ld bytes)\n", n);
+    } else {
+        fprintf(stderr, "[rec] clip closed (%ld bytes)\n", n);
+    }
+    path[0] = 0;
+    g_recording = 0;
+}
+
+/* ---- writer thread ---- */
+static void *writer_loop(void *arg)
+{
+    (void)arg;
+    au_t ring[RING_MAX];
+    int  rh = 0, rn = 0;
+    size_t ring_bytes = 0;
+
+    ts_mux *mux = NULL;
+    time_t  rec_start = 0;
+    int     have_key = 0;       /* a keyframe has been written to the file */
+    char    cur_path[160] = ""; /* path of the open clip, for close/delete */
+
+    for (;;) {
+        /* dequeue one AU (ownership moves to us) */
+        pthread_mutex_lock(&g_q_lock);
+        while (g_qn == 0) pthread_cond_wait(&g_q_cv, &g_q_lock);
+        au_t au = g_q[g_qh];
+        g_qh = (g_qh + 1) % Q_MAX; g_qn--;
+        pthread_mutex_unlock(&g_q_lock);
+
+        int pre_s = recorder_get_pre();
+        int fps   = g_fps;
+        time_t now = time(NULL);
+
+        /* push into the pre-roll ring (ring owns the buffer now) */
+        if (rn == RING_MAX) { ring_bytes -= ring[rh].len; free(ring[rh].buf); rh = (rh+1)%RING_MAX; rn--; }
+        { int t = (rh+rn)%RING_MAX; ring[t] = au; rn++; ring_bytes += au.len; }
+        /* trim ring to the pre-roll window (by count and bytes) */
+        int keep = pre_s * fps + fps;        /* +1s margin */
+        if (keep > RING_MAX) keep = RING_MAX;
+        while (rn > keep || ring_bytes > RING_BYTES) {
+            if (rn <= 1) break;
+            ring_bytes -= ring[rh].len; free(ring[rh].buf); rh = (rh+1)%RING_MAX; rn--;
+        }
+
+        /* stop (post-roll elapsed, or hard cap) */
+        if (mux && ((g_stop_deadline && now >= g_stop_deadline) ||
+                    (now - rec_start >= MAX_CLIP_S))) {
+            close_clip(&mux, cur_path); g_stop_deadline = 0; have_key = 0;
+        }
+
+        int dumped_ring = 0;
+        if (g_req_start && !mux && g_enable) {
+            g_req_start = 0;
+            if (!sd_ready()) {
+                fprintf(stderr, "[rec] motion but no SD card\n");
+            } else {
+                mkdir(REC_DIR, 0755);
+                rotate_if_low();
+                if (free_mb() < MIN_OPEN_MB) {
+                    fprintf(stderr, "[rec] SD full, nothing to rotate — clip skipped\n");
+                } else {
+                    struct tm lt; localtime_r(&now, &lt);
+                    char ts[24];
+                    strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", &lt);
+                    snprintf(cur_path, sizeof(cur_path), "%s/%s.ts", REC_DIR, ts);
+                    mux = ts_mux_open(cur_path, fps);
+                    if (!mux) {
+                        cur_path[0] = 0;
+                        fprintf(stderr, "[rec] cannot open clip file\n");
+                    } else {
+                        rec_start = now; g_recording = 1; g_stop_deadline = 0; have_key = 0;
+                        fprintf(stderr, "[rec] clip started %s.ts\n", ts);
+                        int werr = 0, start = -1;
+                        for (int i = 0; i < rn; i++) {
+                            int idx = (rh+i)%RING_MAX;
+                            if (ring[idx].key) { start = i; break; }
+                        }
+                        if (start >= 0) {
+                            for (int i = start; i < rn && !werr; i++) {
+                                int idx = (rh+i)%RING_MAX;
+                                if (ts_mux_write_au(mux, ring[idx].buf, ring[idx].len, ring[idx].key) != 0)
+                                    werr = 1;
+                            }
+                            have_key = 1;
+                        }
+                        dumped_ring = 1;     /* current AU already written via the ring */
+                        if (werr) { close_clip(&mux, cur_path); have_key = 0; }
+                    }
+                }
+            }
+        } else if (mux && !dumped_ring) {
+            /* live: only start writing at a keyframe so the file is playable */
+            if (have_key || au.key) {
+                if (ts_mux_write_au(mux, au.buf, au.len, au.key) != 0) {
+                    close_clip(&mux, cur_path);   /* SD full / pulled mid-clip */
+                    have_key = 0;
+                } else {
+                    have_key = 1;
+                }
+            }
+        }
+        /* note: the AU buffer is owned by the ring and freed when trimmed */
+    }
+    return NULL;
+}
+
+void recorder_init(int fps)
+{
+    if (g_started) return;
+    g_fps = (fps > 0 && fps <= 60) ? fps : 15;
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, writer_loop, NULL) == 0) {
+        pthread_detach(tid);
+        g_started = 1;
+        fprintf(stderr, "[rec] recorder ready (fps=%d)\n", g_fps);
+    }
+    pthread_t mon;
+    if (pthread_create(&mon, NULL, sd_monitor_loop, NULL) == 0)
+        pthread_detach(mon);
+}

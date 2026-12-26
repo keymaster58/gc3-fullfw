@@ -35,6 +35,7 @@
 #include <sys/stat.h>
 
 #include "ipcd.h"
+#include "recorder.h"
 
 /* ---------------------------------------------------------------- */
 /* Helpers                                                          */
@@ -217,9 +218,13 @@ int ipcd_cfg_load(struct capture_cfg *cfg)
         else if (!strcmp(k, "md_zones"))      motion_zones_set(v);
         else if (!strcmp(k, "mo_sound_en"))   motion_cfg_sound_en(atoi(v));
         else if (!strcmp(k, "mo_sound_lang")) motion_cfg_sound_lang(v);
+        else if (!strcmp(k, "mo_tg_en"))      motion_cfg_tg_en(atoi(v));
         else if (!strcmp(k, "mo_tg_token"))   motion_cfg_tg_token(v);
         else if (!strcmp(k, "mo_tg_chat"))    motion_cfg_tg_chat(v);
         else if (!strcmp(k, "mo_tg_caption")) motion_cfg_tg_caption(v);
+        else if (!strcmp(k, "rec_enable"))    recorder_set_enable(atoi(v));
+        else if (!strcmp(k, "rec_pre"))       recorder_set_pre(atoi(v));
+        else if (!strcmp(k, "rec_post"))      recorder_set_post(atoi(v));
         else if (!strcmp(k, "md_armed"))      motion_set_armed(atoi(v));
         else if (!strcmp(k, "osd_enable"))    osd_cfg_enable(atoi(v));
         else if (!strcmp(k, "osd_x"))         osd_cfg_x(atoi(v));
@@ -344,9 +349,13 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         "md_zones      = %s\n"
         "mo_sound_en   = %d\n"
         "mo_sound_lang = %s\n"
+        "mo_tg_en      = %d\n"
         "mo_tg_token   = %s\n"
         "mo_tg_chat    = %s\n"
         "mo_tg_caption = %s\n"
+        "rec_enable    = %d\n"
+        "rec_pre       = %d\n"
+        "rec_post      = %d\n"
         "md_armed      = %d\n",
         motion_cfg_get_name(), motion_cfg_get_webhook(),
         motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
@@ -354,8 +363,10 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         motion_cfg_get_mqtt_pass(), motion_cfg_get_mqtt_topic(),
         motion_cfg_get_snap(), motion_zones_get(),
         motion_cfg_get_sound_en(), motion_cfg_get_sound_lang(),
+        motion_cfg_get_tg_en(),
         motion_cfg_get_tg_token(), motion_cfg_get_tg_chat(),
         motion_cfg_get_tg_caption(),
+        recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
         motion_get_armed());
 
     /* OSD timestamp (osd.c) */

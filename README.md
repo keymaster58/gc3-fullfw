@@ -56,7 +56,10 @@ and [`installer/licenses/`](installer/licenses).
   browser push-to-talk page), speaker volume, optional AEC.
 - **Motion detection:** 32×24-cell detector with **zones**, live level readout,
   per-cell noise gate, hysteresis, **arm/disarm** (web + MQTT). Actions: ONVIF
-  event, webhook, MQTT state, SD snapshot, **spoken announcement** (6 languages).
+  event, webhook, MQTT state, SD snapshot, **Telegram photo** (over TLS),
+  **spoken announcement** (6 languages). Suppressed around the day/night switch.
+- **Recording:** motion-triggered **clips to the SD card** (`.ts`, 1080p) with
+  pre/post-roll, auto-rotation, a web player + file manager, and SD hotplug.
 - **OSD:** date/time + optional camera name, contrasting outline, position/size,
   time zone with auto-DST.
 - **Privacy zones:** up to 4 masked rectangles burned into both streams.

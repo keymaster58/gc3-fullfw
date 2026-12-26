@@ -31,6 +31,7 @@ source is the official CIP kernel release, linked in the table below.
 | ipcd | this project's fork | MIT | source bundle, `ipcd/`; this repo `package/ipcd/local-src` |
 | Mbed TLS | 3.6 LTS | Apache-2.0 | [github.com/Mbed-TLS/mbedtls](https://github.com/Mbed-TLS/mbedtls); ipcd's TLS client (Telegram etc.) links it statically |
 | CA root bundle | Mozilla CA set (via `ca-certificates`) | MPL-2.0 | shipped as `/etc/ssl/certs/ca-certificates.crt`; used to verify TLS peers |
+| mpegts.js | 1.7.x | Apache-2.0 | NOT shipped — the Recordings page loads it from a public CDN to play `.ts` clips in-browser; download + VLC work without it |
 
 ## In the install card
 
