@@ -1,6 +1,6 @@
 ################################################################################
 #
-# ipcd — RTSP/ONVIF camera application for the Anyka AK3918 (akost build).
+# ipcd — RTSP/ONVIF camera application for the Anyka AK3918 (GC3-FullFW).
 #
 # Full feature set: H.264/H.265 + MJPEG, snapshot, image controls, day/night,
 # audio in + two-way audio (RTSP backchannel + web push-to-talk), motion
@@ -17,7 +17,7 @@
 #
 ################################################################################
 
-IPCD_VERSION = 1.1-gc3-fullfw
+IPCD_VERSION = 1.2.4-gc3-fullfw
 IPCD_SITE = $(BR2_EXTERNAL_ANYKA_PATH)/package/ipcd/local-src
 IPCD_SITE_METHOD = local
 

@@ -1,6 +1,8 @@
 MIT License
 
-Copyright (c) 2026 Michel Ostojski
+Copyright (c) 2026 keymaster (GC3-FullFW additions)
+Copyright (c) 2026 LarzVader (installer and ipcd patches, from gncc-gt1-pro-rtsp / gncc-gc3-rtsp)
+Copyright (c) 2026 Michel Ostojski (akost-firmware, upstream)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

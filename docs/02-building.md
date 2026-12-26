@@ -35,9 +35,11 @@ tar xf buildroot-2025.02.18.tar.gz
 
 The Anyka/Tuya GPL drop supplies two things this build needs: the
 `arm-anykav500-linux-uclibcgnueabi` toolchain and the 4.4.192 kernel source.
-Find the GPL source release for your camera's vendor — for the GNCC GK2 that is
-the Tuya BSP public components package. Unpack it somewhere stable; the
-toolchain path goes into the defconfig.
+Find the GPL source release for your camera's vendor — for the GNCC GC3 that is
+the Tuya BSP public components package (kernel `linux-4.4.192`, the EV330-board
+kernel this build flashes; AV130-board cameras keep their stock kernel and take
+only the ROOTFS). Unpack it somewhere stable; the toolchain path goes into the
+defconfig.
 
 ### Your flash dump
 
@@ -49,8 +51,8 @@ below works without it.
 ## Getting the sources in place
 
 ```bash
-git clone https://github.com/michelostojski/akost-firmware.git
-cd akost-firmware
+git clone https://github.com/keymaster58/gc3-fullfw.git
+cd gc3-fullfw
 F=$(pwd)
 B=~/anyka-build          # output directory, anywhere you like
 ```
@@ -182,7 +184,7 @@ the mount. `S03modules`' fstab entry mounts `/dev/mtdblock7` there at boot.
 | --- | --- |
 | `anyka-libs` | vendor libraries to **both** target and staging (`ipcd` links against staging), plus the ISP config |
 | `anyka-modules` | `ak_mci.ko` into the rootfs (so SD updates survive a broken APP), the other 14 into `/usr/modules` |
-| `ipcd` | fetched from the [gk2-ptz fork](https://github.com/michelostojski/ipcd) by tag; installs the binary and `librt.so` |
+| `ipcd` | built from the source vendored in `package/ipcd/local-src` (nothing fetched at build time — the external is self-contained); installs the binary and `librt.so` |
 
 **BusyBox** gets `udhcpd`, `pgrep` and `pkill` from
 `board/anyka/busybox-extra.fragment` — the first two are needed by the setup
