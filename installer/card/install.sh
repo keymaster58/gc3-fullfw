@@ -69,7 +69,7 @@ done
 # ------------------------------------------------------------- partitions ----
 MF=/proc/mtd
 pnum(){ grep "\"$1\"" $MF | sed -n 's/^mtd\([0-9]\{1,\}\):.*/\1/p' | head -1; }
-psize(){ printf '%d' 0x$(grep "\"$1\"" $MF | awk '{print $2}' | head -1); }
+psize(){ printf '%d' "0x$(grep "\"$1\"" "$MF" | awk '{print $2}' | head -1)"; }
 MK=$(pnum KERNEL); MR=$(pnum ROOTFS); MC=$(pnum CONFIG); MA=$(pnum APP)
 [ -n "$MK" ] && [ -n "$MR" ] && [ -n "$MC" ] || fail "could not find KERNEL/ROOTFS/CONFIG partitions in /proc/mtd"
 log "KERNEL=mtd$MK ROOTFS=mtd$MR CONFIG=mtd$MC APP=mtd$MA"
@@ -149,7 +149,7 @@ case "$ROOT_HASH" in '$5$'*) ;; *) fail "could not create the SSH password hash"
 
 # ---------------------------------------------------------- CHECK_ONLY exit --
 if [ "$CHECK_ONLY" = yes ]; then
-  set_led done
+  set_led "done"
   { echo "GC3-FullFW check finished. This camera looks compatible and a backup was saved"
     echo "to backup-$ID on the card. The firmware was NOT changed (CHECK_ONLY=yes)."
   } > "$RESULT"; sync; log "CHECK_ONLY: done, not flashing"; exit 0
@@ -220,7 +220,7 @@ else
 fi
 
 # ------------------------------------------------------------------- done ----
-set_led done
+set_led "done"
 { echo "GC3-FullFW install finished -- the camera is restarting into the new firmware."; echo
   echo "Access data:  CAMERA-ACCESS-$ID.txt on this card."
   echo "Old firmware: backup-$ID on this card (KERNEL, ROOTFS, APP)."

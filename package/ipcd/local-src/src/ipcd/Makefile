@@ -149,7 +149,8 @@ C_SOURCES := \
     $(SRC_DIR)/tls_client.c      \
     $(SRC_DIR)/ts_mux.c          \
     $(SRC_DIR)/recorder.c        \
-    $(SRC_DIR)/nas.c
+    $(SRC_DIR)/nas.c          \
+    $(SRC_DIR)/jsonesc.c
 
 OBJS := $(C_SOURCES:.c=.o)
 

@@ -48,13 +48,29 @@ static void set_status(const char *s) {
     pthread_mutex_lock(&g_l); snprintf(g_status, sizeof(g_status), "%s", s); pthread_mutex_unlock(&g_l);
 }
 
+/* Copy a config string, dropping control characters (< 0x20 and DEL). This is
+ * the single choke point that prevents CR/LF (and other control bytes) in a
+ * host/user/pass/dir value from being injected as extra FTP commands, and also
+ * keeps the value from breaking the JSON status output. Truncates to the
+ * destination size. */
+static void san_cfg(char *dst, size_t dstsz, const char *src) {
+    size_t j = 0;
+    if (!src) { if (dstsz) dst[0] = 0; return; }
+    for (size_t i = 0; src[i] && j + 1 < dstsz; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c < 0x20 || c == 0x7f) continue;   /* drop CR, LF, TAB, etc. */
+        dst[j++] = (char)c;
+    }
+    if (dstsz) dst[j] = 0;
+}
+
 /* ---- config accessors ---- */
 void nas_set_enable(int on){ pthread_mutex_lock(&g_l); g_enable=on?1:0; pthread_mutex_unlock(&g_l); }
-void nas_set_host(const char *h){ pthread_mutex_lock(&g_l); snprintf(g_host,sizeof(g_host),"%s",h?h:""); pthread_mutex_unlock(&g_l); }
+void nas_set_host(const char *h){ pthread_mutex_lock(&g_l); san_cfg(g_host,sizeof(g_host),h); pthread_mutex_unlock(&g_l); }
 void nas_set_port(int p){ if(p<1||p>65535)p=21; pthread_mutex_lock(&g_l); g_port=p; pthread_mutex_unlock(&g_l); }
-void nas_set_user(const char *u){ pthread_mutex_lock(&g_l); snprintf(g_user,sizeof(g_user),"%s",u?u:""); pthread_mutex_unlock(&g_l); }
-void nas_set_pass(const char *p){ pthread_mutex_lock(&g_l); snprintf(g_pass,sizeof(g_pass),"%s",p?p:""); pthread_mutex_unlock(&g_l); }
-void nas_set_dir(const char *d){ pthread_mutex_lock(&g_l); snprintf(g_dir,sizeof(g_dir),"%s",d?d:""); pthread_mutex_unlock(&g_l); }
+void nas_set_user(const char *u){ pthread_mutex_lock(&g_l); san_cfg(g_user,sizeof(g_user),u); pthread_mutex_unlock(&g_l); }
+void nas_set_pass(const char *p){ pthread_mutex_lock(&g_l); san_cfg(g_pass,sizeof(g_pass),p); pthread_mutex_unlock(&g_l); }
+void nas_set_dir(const char *d){ pthread_mutex_lock(&g_l); san_cfg(g_dir,sizeof(g_dir),d); pthread_mutex_unlock(&g_l); }
 void nas_set_motion(int on){ pthread_mutex_lock(&g_l); g_motion=on?1:0; pthread_mutex_unlock(&g_l); }
 void nas_set_cont(int on){ pthread_mutex_lock(&g_l); g_cont=on?1:0; pthread_mutex_unlock(&g_l); }
 

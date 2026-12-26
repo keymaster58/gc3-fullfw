@@ -16,8 +16,9 @@ cp "$S/install.sh" $W/install.sh
 chmod 755 $W/bin/busybox
 $W/bin/busybox --install -s $W/bin
 
-cd /
-exec $W/bin/busybox sh $W/install.sh "$S"
+cd / || exit 1
+# shellcheck disable=SC2093  # exec is intentional; the lines below are the fallback if it fails
+exec "$W/bin/busybox" sh "$W/install.sh" "$S"
 
 # only reached if the static BusyBox could not start
 echo "The GC3-FullFW installer could not start its tools on this camera. Nothing was changed." > /mnt/RESULT.txt

@@ -39,6 +39,7 @@
 #include "ipcd.h"
 #include "recorder.h"
 #include "nas.h"
+#include "jsonesc.h"
 
 /* ---------------------------------------------------------------- */
 /* Capture restart helper                                           */
@@ -135,6 +136,10 @@ static void send_json(int fd, const char *json)
     send_response(fd, 200, "OK", "application/json",
                   json, strlen(json), NULL);
 }
+
+/* json_escape() lives in jsonesc.c so it can be unit-tested on a host. Every
+ * /api string field that can hold user-entered text must pass through it so a
+ * stray quote or newline can't break the JSON or inject structure. */
 
 static void send_redirect(int fd, const char *location)
 {
@@ -893,6 +898,17 @@ static void handle_conn(int fd)
     }
     else if (is_get && !strcmp(path, "/api/motion")) {
         char json[1280];
+        char e_name[160], e_wh[320], e_mhost[160], e_muser[160], e_mtopic[200];
+        char e_lang[32], e_chat[96], e_cap[200], e_zones[320];
+        json_escape(e_name,  sizeof(e_name),  motion_cfg_get_name());
+        json_escape(e_wh,    sizeof(e_wh),    motion_cfg_get_webhook());
+        json_escape(e_mhost, sizeof(e_mhost), motion_cfg_get_mqtt_host());
+        json_escape(e_muser, sizeof(e_muser), motion_cfg_get_mqtt_user());
+        json_escape(e_mtopic,sizeof(e_mtopic),motion_cfg_get_mqtt_topic());
+        json_escape(e_lang,  sizeof(e_lang),  motion_cfg_get_sound_lang());
+        json_escape(e_chat,  sizeof(e_chat),  motion_cfg_get_tg_chat());
+        json_escape(e_cap,   sizeof(e_cap),   motion_cfg_get_tg_caption());
+        json_escape(e_zones, sizeof(e_zones), motion_zones_get());
         snprintf(json, sizeof(json),
             "{\"state\":%d,\"threshold\":%d,\"name\":\"%s\",\"webhook\":\"%s\","
             "\"mqtt_en\":%d,\"mqtt_host\":\"%s\",\"mqtt_port\":%d,"
@@ -901,14 +917,14 @@ static void handle_conn(int fd)
             "\"sound_en\":%d,\"sound_lang\":\"%s\","
             "\"tg_en\":%d,\"tg_chat\":\"%s\",\"tg_caption\":\"%s\",\"tg_set\":%d,\"armed\":%d}",
             motion_get_state(), motion_get_threshold(),
-            motion_cfg_get_name(), motion_cfg_get_webhook(),
-            motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
-            motion_cfg_get_mqtt_port(), motion_cfg_get_mqtt_user(),
-            motion_cfg_get_mqtt_topic(), motion_cfg_get_snap(),
-            motion_zones_get(), motion_get_level(), motion_get_cell_thr(),
-            motion_cfg_get_sound_en(), motion_cfg_get_sound_lang(),
+            e_name, e_wh,
+            motion_cfg_get_mqtt_en(), e_mhost,
+            motion_cfg_get_mqtt_port(), e_muser,
+            e_mtopic, motion_cfg_get_snap(),
+            e_zones, motion_get_level(), motion_get_cell_thr(),
+            motion_cfg_get_sound_en(), e_lang,
             motion_cfg_get_tg_en(),
-            motion_cfg_get_tg_chat(), motion_cfg_get_tg_caption(),
+            e_chat, e_cap,
             motion_cfg_get_tg_token()[0] ? 1 : 0,
             motion_get_armed());
         send_json(fd, json);
@@ -1016,16 +1032,22 @@ static void handle_conn(int fd)
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/nas/config")) {
-        char json[420];
+        char json[640];
         /* password is never echoed back; the UI shows a placeholder and only
-         * sends a new value when the field is changed. */
+         * sends a new value when the field is changed. Free-text fields are
+         * JSON-escaped so a quote/newline can't break the response. */
+        char eh[160], eu[160], ed[320], es[160];
+        json_escape(eh, sizeof(eh), nas_get_host());
+        json_escape(eu, sizeof(eu), nas_get_user());
+        json_escape(ed, sizeof(ed), nas_get_dir());
+        json_escape(es, sizeof(es), nas_status());
         snprintf(json, sizeof(json),
                  "{\"enable\":%d,\"host\":\"%s\",\"port\":%d,\"user\":\"%s\","
                  "\"dir\":\"%s\",\"has_pass\":%d,\"motion\":%d,\"cont\":%d,"
                  "\"connected\":%d,\"uploaded\":%lu,\"status\":\"%s\"}",
-                 nas_get_enable(), nas_get_host(), nas_get_port(), nas_get_user(),
-                 nas_get_dir(), nas_get_pass()[0] ? 1 : 0, nas_get_motion(), nas_get_cont(),
-                 nas_connected(), nas_uploaded(), nas_status());
+                 nas_get_enable(), eh, nas_get_port(), eu,
+                 ed, nas_get_pass()[0] ? 1 : 0, nas_get_motion(), nas_get_cont(),
+                 nas_connected(), nas_uploaded(), es);
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/nas/config")) {
@@ -1112,17 +1134,21 @@ static void handle_conn(int fd)
     }
     else if (is_get && !strcmp(path, "/api/osd")) {
         char json[640];
+        char e_oname[200], e_ofmt[128], e_otz[96];
+        json_escape(e_oname, sizeof(e_oname), osd_cfg_get_name());
+        json_escape(e_ofmt,  sizeof(e_ofmt),  osd_cfg_get_format());
+        json_escape(e_otz,   sizeof(e_otz),   osd_cfg_get_tz());
         snprintf(json, sizeof(json),
             "{\"enable\":%d,\"time_enable\":%d,\"name_enable\":%d,"
             "\"name\":\"%s\",\"name_top\":%d,\"format\":\"%s\","
             "\"x\":%d,\"y\":%d,\"size\":%d,\"fg\":%d,\"bg\":%d,"
             "\"outline\":%d,\"tz\":\"%s\"}",
             osd_cfg_get_enable(), osd_cfg_get_time_enable(),
-            osd_cfg_get_name_enable(), osd_cfg_get_name(),
-            osd_cfg_get_name_top(), osd_cfg_get_format(),
+            osd_cfg_get_name_enable(), e_oname,
+            osd_cfg_get_name_top(), e_ofmt,
             osd_cfg_get_x(), osd_cfg_get_y(), osd_cfg_get_size(),
             osd_cfg_get_fg(), osd_cfg_get_bg(),
-            osd_cfg_get_outline(), osd_cfg_get_tz());
+            osd_cfg_get_outline(), e_otz);
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/osd")) {
@@ -1206,11 +1232,12 @@ static void handle_conn(int fd)
         }
     }
     else if (is_get && !strcmp(path, "/api/auth")) {
-        char json[128];
+        char json[160]; char e_user[96];
+        json_escape(e_user, sizeof(e_user), auth_get_user());
         snprintf(json, sizeof(json),
             "{\"configured\":%s,\"user\":\"%s\"}",
             auth_is_configured() ? "true" : "false",
-            auth_get_user());
+            e_user);
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/auth")) {
@@ -1257,13 +1284,14 @@ static void handle_conn(int fd)
         char ip[16] = "";
         wifi_sta_has_ip(ip);
         pthread_mutex_lock(&G.mtx);
-        char json[512];
+        char json[512]; char e_ssid[160];
+        json_escape(e_ssid, sizeof(e_ssid), G.cfg.ssid);
         snprintf(json, sizeof(json),
             "{\"state\":\"%s\",\"ssid\":\"%s\",\"ip\":\"%s\","
             "\"configured\":%d,"
             "\"ir_mode\":%d,\"ir_level\":%d}",
             pc_state_name(G.st),
-            G.cfg.ssid,
+            e_ssid,
             ip,
             G.cfg.configured,
             (int)ir_get_mode(),

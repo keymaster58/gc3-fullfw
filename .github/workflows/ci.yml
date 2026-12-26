@@ -1,0 +1,31 @@
+name: CI
+
+# Host-side checks only — no vendor SDK, no cross-compile, no flashing.
+# Verifies the safety-critical validation logic (update cross-flash guard,
+# manifest validation), the JSON escaping, and the TS muxer structure, plus
+# ShellCheck over every shell script.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: ShellCheck all scripts (warning+)
+        run: sh tests/shellcheck-all.sh
+
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain info
+        run: cc --version && sha256sum --version | head -1 && tar --version | head -1
+      - name: Board guard + manifest + C unit tests (-Wall -Wextra)
+        run: sh tests/run-all.sh

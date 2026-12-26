@@ -29,6 +29,22 @@ $BB mountpoint -q $SD || $BB mount -t vfat $DEV $SD 2>/dev/null || exit 0
 LOG=$SD/autoupdate.log
 log() { echo "autoupdate: $*" | $BB tee -a "$LOG"; }
 
+# Cross-flash guard: a "full" image carries the EV330 KERNEL and must never be
+# written to an AV130 (and vice versa). The decision + board detection live in
+# a sourceable unit so they can be unit-tested on a host.
+# shellcheck source=board/anyka/rootfs-overlay/etc/gc3-board-guard.sh disable=SC1091
+[ -f /etc/gc3-board-guard.sh ] && . /etc/gc3-board-guard.sh
+# guard <target> <board> -> 0 accept / 1 reject; logs the reason. If the guard
+# unit is somehow missing, fail safe: reject "full", allow board-neutral images.
+guard() {
+  if command -v gc3_board_allow >/dev/null 2>&1; then
+    _r=$(gc3_board_allow "$1" "$2"); _rc=$?
+    log "board guard ($1, board='${2:-none}'): $_r"
+    return $_rc
+  fi
+  case "$1" in full) log "board guard unit missing — refusing full update"; return 1 ;; *) return 0 ;; esac
+}
+
 # ---- status LED feedback (red_led + blue_led; blue_led is physically WHITE) --
 # White = GC3-FullFW is writing, so flashing is never mistaken for stock's red
 # blink. Patterns match the installer: fast red<->white = writing, steady white
@@ -69,18 +85,32 @@ if [ -f "$PKG" ]; then
   [ -f "$P/SHA256SUMS" ] || pkg_reject "no SHA256SUMS"
   [ -f "$P/manifest" ]   || pkg_reject "no manifest"
   ( cd "$P" && $BB sha256sum -c SHA256SUMS >/dev/null 2>&1 ) || pkg_reject "sha256 mismatch"
-  tgt=$($BB sed -n 's/^target=//p' "$P/manifest" | $BB head -1 | $BB tr -d '\r\n ')
+
+  # structural/consistency validation (sourced unit, unit-tested on host):
+  # only expected keys, no duplicates, format=1, image name matches target,
+  # no stray files, and SHA256SUMS covers the image actually flashed.
+  if command -v gc3_manifest_check >/dev/null 2>&1; then
+    mreason=$(gc3_manifest_check "$P"); mrc=$?
+    log "manifest: $mreason"
+    [ "$mrc" -eq 0 ] || pkg_reject "manifest validation failed"
+  fi
+
+  tgt=$($BB sed -n 's/^target=//p'  "$P/manifest" | $BB head -1 | $BB tr -d '\r\n ')
   ver=$($BB sed -n 's/^version=//p' "$P/manifest" | $BB head -1 | $BB tr -d '\r\n')
-  log "package verified (sha256 OK): target=$tgt version=$ver"
+  brd=$($BB sed -n 's/^board=//p'   "$P/manifest" | $BB head -1 | $BB tr -d '\r\n ')
+  log "package verified (sha256 OK): target=$tgt version=$ver board=${brd:-none}"
   case "$tgt" in
-    rootfs) [ -f "$P/root.sqsh4" ]          || pkg_reject "manifest says rootfs but no root.sqsh4"
-            $BB mv "$P/root.sqsh4" "$SD/root.sqsh4" ;;
-    app)    [ -f "$P/app.sqsh4" ]           || pkg_reject "manifest says app but no app.sqsh4"
-            $BB mv "$P/app.sqsh4" "$SD/app.sqsh4" ;;
-    full)   [ -f "$P/autoupdate-full.bin" ] || pkg_reject "manifest says full but no autoupdate-full.bin"
-            $BB mv "$P/autoupdate-full.bin" "$SD/autoupdate-full.bin" ;;
+    rootfs) exp=root.sqsh4 ;;
+    app)    exp=app.sqsh4 ;;
+    full)   exp=autoupdate-full.bin ;;
     *)      pkg_reject "unknown target '$tgt'" ;;
   esac
+  [ -f "$P/$exp" ] || pkg_reject "manifest says $tgt but no $exp in package"
+
+  # cross-flash guard BEFORE anything is written
+  guard "$tgt" "$brd" || pkg_reject "board check failed for target=$tgt board=${brd:-none}"
+  PKG_BOARD=$brd          # remembered for the full block we fall through into
+  $BB mv "$P/$exp" "$SD/$exp"
   $BB rm -rf "$P"
   $BB mv "$PKG" "$PKG.done"
   $BB sync
@@ -159,6 +189,7 @@ if [ -f "$ROOT" ]; then
   $BB sleep 1
   $BB umount /usr 2>/dev/null || $BB umount -l /usr
 
+  # shellcheck disable=SC2016
   $BB chroot $R /bin/busybox sh -c '
     BB=/bin/busybox; S=/sbin/mtdflash; L=/sd/autoupdate.log; ST=/als
     led()  { echo "$1" > /sys/class/leds/red_led/brightness 2>/dev/null; echo "$2" > /sys/class/leds/blue_led/brightness 2>/dev/null; }
@@ -188,6 +219,10 @@ fi
 # ---------------------------------------------------------------------------
 if [ -f "$FULL" ]; then
   log "=== full update $($BB date) ==="
+  # cross-flash guard BEFORE any write. A packaged full carries its board tag
+  # (PKG_BOARD, set above); a bare autoupdate-full.bin is our EV330 kernel.
+  guard full "${PKG_BOARD:-ev330}" || {
+    log "full: board guard rejected — not flashing"; $BB mv "$FULL" "$FULL.bad"; $BB sync; $BB umount $SD 2>/dev/null; exit 0; }
   [ "$($BB wc -c < "$FULL")" -eq 8388608 ] || {
     log "full: bad size, rejecting"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
   [ "$(magic4 "$FULL" 0x4e000)" = 27051956 ] || { log "full: no uImage"; $BB mv "$FULL" "$FULL.bad"; $BB sync; exit 0; }
@@ -220,6 +255,7 @@ if [ -f "$FULL" ]; then
 
   # Everything from here runs inside the RAM chroot so nothing reads the real
   # rootfs while mtd5 is being rewritten. The chroot reboots on success.
+  # shellcheck disable=SC2016
   $BB chroot $R /bin/busybox sh -c '
     BB=/bin/busybox; S=/sbin/mtdflash; L=/sd/autoupdate.log; ST=/als
     led()  { echo "$1" > /sys/class/leds/red_led/brightness 2>/dev/null; echo "$2" > /sys/class/leds/blue_led/brightness 2>/dev/null; }

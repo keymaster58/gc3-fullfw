@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC3003,SC2010  # ANSI color escapes; ls|grep over fixed sensor_* names
 #
 # extract-vendor-blobs.sh — populate the vendor files this firmware needs from
 # YOUR OWN camera's flash dump. Nothing here is redistributable, which is why

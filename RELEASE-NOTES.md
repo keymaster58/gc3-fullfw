@@ -28,6 +28,33 @@
   NAS (`<dir>/cont`, `<dir>/motion`). The Rec page lists the two in separate
   "Continuous" and "Motion" sections.
 
+### Hardening in 1.6.0
+
+- **Update cross-flash guard:** the boot-time updater (`S05autoupdate`) now
+  refuses a `full` image whose board tag does not match the camera's detected
+  board — the EV330 kernel can no longer be written to an AV130 (or vice versa).
+  Packages are also validated structurally (expected keys only, no duplicates,
+  `image=` matches the target, no stray files, and SHA256SUMS covers the image
+  that is actually flashed). The board detection reuses the installer's signal.
+- **FTP config input is sanitised** at the source: control characters (CR/LF
+  included) are stripped from host/user/password/folder, so a value can neither
+  inject extra FTP commands nor break the status JSON.
+- **JSON API hardening:** every `/api` field that can hold user-entered text
+  (camera name, webhook, MQTT fields, Telegram caption, OSD name, NAS host/user/
+  folder/status, Wi-Fi SSID, account name) is now JSON-escaped.
+
+### Residual risks (by design, documented)
+
+- **NAS over FTP is plaintext.** Credentials and data travel unencrypted — use
+  it only on a trusted LAN. FTPS/SFTP is not implemented yet.
+- **The FTP password is stored in clear text** in `ipcd.conf` on the CONFIG
+  partition, the same as the Wi-Fi and MQTT passwords. Anyone with root/flash
+  access to the camera can read it. Use a dedicated, least-privilege FTP account
+  on the NAS.
+- **Upload runs on finalized files only**, detected by a 20 s idle (mtime)
+  window, so the NAS never receives a half-written clip; a clip is re-tried on
+  the next scan until it uploads.
+
 ## New in 1.5.0 — audio in recordings
 
 - **AAC audio track in motion clips:** the camera's microphone is encoded a

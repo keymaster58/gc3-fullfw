@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2154  # interface/ip/subnet/router/dns are set by udhcpc
 # udhcpc event script for GC3-FullFW.
 #
 # busybox udhcpc does nothing on its own — it hands the lease to this script,
