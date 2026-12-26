@@ -1,8 +1,10 @@
 # GC3-FullFW — open firmware for the GNCC GC3
 
-A complete, cloud-free replacement firmware for the **GNCC GC3** indoor IP
-camera (Anyka AK39xx). Everything runs on the camera — **no cloud, no vendor
-app, no account** — and the firmware works **without an SD card** (fonts, sounds
+A **complete, self-contained replacement firmware** for the **GNCC GC3** indoor
+IP camera (Anyka AK39xx) — a full firmware image (kernel + root filesystem),
+**not a patch, script or add-on** bolted onto the stock firmware. It replaces
+the vendor's cloud stack outright: everything runs on the camera — **no cloud,
+no vendor app, no account** — and it works **without an SD card** (fonts, sounds
 and the web UI are embedded in the daemon).
 
 **Does it run on my camera?** The GC3 is sold under one name but ships with more
@@ -20,10 +22,19 @@ See [docs/06-supported-cameras.md](docs/06-supported-cameras.md) for details.
 RTSP · ONVIF (Profile S) · local web UI · two-way audio · motion detection with
 zones · MQTT / Home-Assistant · burned-in OSD · privacy zones.
 
-> **You can brick hardware.** Installing touches raw SPI flash and the vendor
-> partitions. Do it only on a camera you own and are willing to lose. No
-> warranty. See [docs/INSTALL.md](docs/INSTALL.md) for the safe path and the
-> backup it keeps.
+> **Hard to brick — recovery doesn't depend on this firmware working.**
+> Flashing **never touches the bootloader**. The stock Anyka U-Boot stays in
+> place, and it has its own SD-card updater that runs *before* Linux — so even
+> if a flash is interrupted or the root filesystem is unbootable, you can always
+> reflash from a FAT32 card with the reset button: no serial console and no SPI
+> programmer needed. The only genuinely unrecoverable action is overwriting
+> U-Boot itself, and **nothing in this firmware or installer ever writes it.**
+>
+> It is not risk-*free*: installing does write raw SPI flash on a camera you own,
+> there's no warranty, and the installer keeps a full stock backup for exactly
+> this reason — keep it. The safe path and every recovery route are in
+> [docs/INSTALL.md](docs/INSTALL.md) and
+> [docs/03-flashing-and-recovery.md](docs/03-flashing-and-recovery.md).
 
 ---
 
