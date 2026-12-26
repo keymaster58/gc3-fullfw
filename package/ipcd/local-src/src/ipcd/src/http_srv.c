@@ -859,13 +859,14 @@ static void handle_conn(int fd)
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }
     else if (is_get && !strcmp(path, "/api/motion")) {
-        char json[1024];
+        char json[1280];
         snprintf(json, sizeof(json),
             "{\"state\":%d,\"threshold\":%d,\"name\":\"%s\",\"webhook\":\"%s\","
             "\"mqtt_en\":%d,\"mqtt_host\":\"%s\",\"mqtt_port\":%d,"
             "\"mqtt_user\":\"%s\",\"mqtt_topic\":\"%s\",\"snap\":%d,"
             "\"zones\":\"%s\",\"level\":%d,\"cell_thr\":%d,"
-            "\"sound_en\":%d,\"sound_lang\":\"%s\",\"armed\":%d}",
+            "\"sound_en\":%d,\"sound_lang\":\"%s\","
+            "\"tg_chat\":\"%s\",\"tg_caption\":\"%s\",\"tg_set\":%d,\"armed\":%d}",
             motion_get_state(), motion_get_threshold(),
             motion_cfg_get_name(), motion_cfg_get_webhook(),
             motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
@@ -873,6 +874,8 @@ static void handle_conn(int fd)
             motion_cfg_get_mqtt_topic(), motion_cfg_get_snap(),
             motion_zones_get(), motion_get_level(), motion_get_cell_thr(),
             motion_cfg_get_sound_en(), motion_cfg_get_sound_lang(),
+            motion_cfg_get_tg_chat(), motion_cfg_get_tg_caption(),
+            motion_cfg_get_tg_token()[0] ? 1 : 0,
             motion_get_armed());
         send_json(fd, json);
     }
@@ -921,6 +924,18 @@ static void handle_conn(int fd)
         }
         if (form_get(body, "sound_lang", v, sizeof(v)) == 0 && v[0]) {
             motion_cfg_sound_lang(v); cfg_put("mo_sound_lang", v);
+        }
+        /* Telegram: only overwrite the token when a new one is supplied, so
+         * saving the form with the token field left blank keeps the stored
+         * one (the UI never echoes the secret back). chat/caption clear-able. */
+        if (form_get(body, "tg_token", v, sizeof(v)) == 0 && v[0]) {
+            motion_cfg_tg_token(v); cfg_put("mo_tg_token", v);
+        }
+        if (form_get(body, "tg_chat", v, sizeof(v)) == 0) {
+            motion_cfg_tg_chat(v); cfg_put("mo_tg_chat", v);
+        }
+        if (form_get(body, "tg_caption", v, sizeof(v)) == 0) {
+            motion_cfg_tg_caption(v); cfg_put("mo_tg_caption", v);
         }
         if (form_get(body, "armed", v, sizeof(v)) == 0 && v[0]) {
             motion_set_armed(atoi(v)); cfg_put("md_armed", v);

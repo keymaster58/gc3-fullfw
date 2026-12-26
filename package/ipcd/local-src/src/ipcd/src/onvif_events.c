@@ -325,6 +325,17 @@ int motion_get_level_peak(void)
     return (int)p;
 }
 
+/* Motion suppression window. The IR-cut filter flip and IR-LED on/off at a
+ * day/night switch (and the nightly ambient "peek") change the whole frame at
+ * once, which the detector would otherwise report as motion. ir.c calls
+ * motion_suppress() around those known events so we swallow the transient. */
+static volatile time_t g_md_suppress_until = 0;
+void motion_suppress(int ms)
+{
+    time_t until = time(NULL) + (ms + 999) / 1000;   /* round up to whole s */
+    if (until > g_md_suppress_until) g_md_suppress_until = until;
+}
+
 /* "Armed" flag: when 0, detection keeps running (state + live level still
  * update) but no ACTIONS fire — no ONVIF events, webhook, MQTT state,
  * snapshot or voice. Toggleable from the web UI and over MQTT. */
@@ -434,7 +445,12 @@ static void *motion_thread(void *arg)
         if (level > g_md_level_peak) g_md_level_peak = level;   /* for the HA sensor */
         int thr = g_md_threshold;
 
-        if (level > (unsigned long)thr) {
+        if (time(NULL) < g_md_suppress_until) {
+            /* Within an IR day/night transition window: keep the live level
+             * updated (done above) but don't evaluate ON/OFF, and reset the
+             * debounce so the transient never crosses the threshold. */
+            above = 0; below = 0;
+        } else if (level > (unsigned long)thr) {
             above++; below = 0;
             if (!curr_state && above >= MD_ON_FRAMES) {
                 curr_state = 1;

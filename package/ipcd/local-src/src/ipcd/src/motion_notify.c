@@ -26,6 +26,7 @@
 #include <sys/reboot.h>
 
 #include "ipcd.h"
+#include "tls_client.h"
 #include "motion_sounds.h"
 
 /* ---------------- configuration ---------------- */
@@ -42,6 +43,9 @@ static int  g_snap_en       = 0;
 static char g_snap_dir[80]  = "/tmp/sd/motion";
 static int  g_sound_en      = 0;               /* speak on motion start */
 static char g_sound_lang[8] = "de";            /* announcement language */
+static char g_tg_token[64]  = "";              /* Telegram bot token, empty=off */
+static char g_tg_chat[32]   = "";              /* Telegram chat id */
+static char g_tg_caption[80]= "";              /* caption; empty=auto */
 
 #define CPY(dst, src) do { pthread_mutex_lock(&g_lock); \
     snprintf(dst, sizeof(dst), "%s", (src) ? (src) : ""); \
@@ -58,6 +62,12 @@ void motion_cfg_mqtt_topic(const char *v){ CPY(g_mqtt_topic, v); }
 void motion_cfg_snap(int v)              { g_snap_en = v ? 1 : 0; }
 void motion_cfg_sound_en(int v)          { g_sound_en = v ? 1 : 0; }
 void motion_cfg_sound_lang(const char *v){ CPY(g_sound_lang, v); }
+void motion_cfg_tg_token(const char *v)  { CPY(g_tg_token, v); }
+void motion_cfg_tg_chat(const char *v)   { CPY(g_tg_chat, v); }
+void motion_cfg_tg_caption(const char *v){ CPY(g_tg_caption, v); }
+const char *motion_cfg_get_tg_token(void)  { return g_tg_token; }
+const char *motion_cfg_get_tg_chat(void)   { return g_tg_chat; }
+const char *motion_cfg_get_tg_caption(void){ return g_tg_caption; }
 int         motion_cfg_get_sound_en(void){ return g_sound_en; }
 const char *motion_cfg_get_sound_lang(void){ return g_sound_lang; }
 
@@ -281,6 +291,72 @@ static void do_snapshot(time_t t)
     free(buf);
 }
 
+/* ---------------- Telegram sendPhoto (over TLS) ---------------- */
+/* POST the motion JPEG to api.telegram.org as multipart/form-data. The body is
+ * sent in three writes (fields+photo-header, the JPEG, the trailer) so the
+ * image is never copied into another buffer. Throttled to one photo per 30 s. */
+static void do_telegram(time_t t, const char *token, const char *chat, const char *caption)
+{
+    static time_t last_send = 0;
+    time_t now = time(NULL);
+    if (now - last_send < 30) return;    /* min 30 s between Telegram photos */
+    last_send = now;                     /* throttle attempts, not just sends */
+
+    uint8_t *jpg = NULL; size_t jlen = 0;
+    if (snapshot_get_jpeg(&jpg, &jlen) != 0 || !jpg || jlen == 0) {
+        fprintf(stderr, "[notify] telegram: snapshot failed\n");
+        return;
+    }
+
+    char cap[96];
+    if (caption && caption[0]) {
+        snprintf(cap, sizeof(cap), "%s", caption);
+    } else {
+        char name[40];
+        pthread_mutex_lock(&g_lock); snprintf(name, sizeof(name), "%s", g_name); pthread_mutex_unlock(&g_lock);
+        struct tm lt; localtime_r(&t, &lt);
+        char ts[16]; strftime(ts, sizeof(ts), "%H:%M:%S", &lt);
+        snprintf(cap, sizeof(cap), "Motion: %s %s", name, ts);
+    }
+
+    const char *BND = "----ipcdTgBoundary7x";
+    char pro[640], epi[64];
+    int plen = snprintf(pro, sizeof(pro),
+        "--%s\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n%s\r\n"
+        "--%s\r\nContent-Disposition: form-data; name=\"caption\"\r\n\r\n%s\r\n"
+        "--%s\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"motion.jpg\"\r\n"
+        "Content-Type: image/jpeg\r\n\r\n", BND, chat, BND, cap, BND);
+    int elen = snprintf(epi, sizeof(epi), "\r\n--%s--\r\n", BND);
+    if (plen <= 0 || elen <= 0) { free(jpg); return; }
+    size_t bodylen = (size_t)plen + jlen + (size_t)elen;
+
+    char hdr[640];
+    int hlen = snprintf(hdr, sizeof(hdr),
+        "POST /bot%s/sendPhoto HTTP/1.1\r\nHost: api.telegram.org\r\n"
+        "Content-Type: multipart/form-data; boundary=%s\r\n"
+        "Content-Length: %zu\r\nConnection: close\r\n\r\n", token, BND, bodylen);
+    if (hlen <= 0) { free(jpg); return; }
+
+    tls_conn *c = tls_connect("api.telegram.org", 443, 10);
+    if (!c) { free(jpg); return; }
+
+    int ok = 0;
+    if (tls_write_all(c, hdr, (size_t)hlen) == 0 &&
+        tls_write_all(c, pro, (size_t)plen) == 0 &&
+        tls_write_all(c, jpg, jlen) == 0 &&
+        tls_write_all(c, epi, (size_t)elen) == 0) {
+        char resp[512]; int n = tls_read(c, resp, sizeof(resp) - 1);
+        if (n > 0) {
+            resp[n] = 0;
+            if (strstr(resp, " 200 ") || strstr(resp, "200 OK")) ok = 1;
+            else fprintf(stderr, "[notify] telegram http: %.120s\n", resp);
+        }
+    }
+    tls_close(c);
+    free(jpg);
+    fprintf(stderr, "[notify] telegram %s (%zu B)\n", ok ? "photo sent" : "send failed", jlen);
+}
+
 /* ---------------- voice announcement on motion ---------------- */
 /* Play the selected-language G.711 clip on the speaker, paced in real time
  * so the audio-out ring buffer (~1 s) never overflows. Throttled so repeated
@@ -340,15 +416,21 @@ static pthread_cond_t  g_mq_cv   = PTHREAD_COND_INITIALIZER;
 static void process_job(const struct job *j)
 {
     char webhook[200]; int mqtt_en, snap_en, sound_en;
+    char tg_token[64], tg_chat[32], tg_caption[80];
     pthread_mutex_lock(&g_lock);
     snprintf(webhook, sizeof(webhook), "%s", g_webhook);
     mqtt_en = g_mqtt_en; snap_en = g_snap_en; sound_en = g_sound_en;
+    snprintf(tg_token, sizeof(tg_token), "%s", g_tg_token);
+    snprintf(tg_chat, sizeof(tg_chat), "%s", g_tg_chat);
+    snprintf(tg_caption, sizeof(tg_caption), "%s", g_tg_caption);
     pthread_mutex_unlock(&g_lock);
 
     if (webhook[0]) do_webhook(webhook, j->on, j->t);
     if (mqtt_en)    do_mqtt(j->on);
     if (snap_en && j->on) do_snapshot(j->t);   /* snapshot on motion START only */
     if (sound_en && j->on) do_sound();         /* announce on motion START only */
+    if (tg_token[0] && tg_chat[0] && j->on)    /* Telegram on motion START only */
+        do_telegram(j->t, tg_token, tg_chat, tg_caption);
 }
 
 static void *motion_worker_loop(void *arg)
@@ -369,7 +451,8 @@ static void *motion_worker_loop(void *arg)
 void motion_notify(int on)
 {
     /* nothing to do? skip */
-    if (!g_webhook[0] && !g_mqtt_en && !g_snap_en && !g_sound_en) return;
+    if (!g_webhook[0] && !g_mqtt_en && !g_snap_en && !g_sound_en &&
+        !(g_tg_token[0] && g_tg_chat[0])) return;
 
     pthread_mutex_lock(&g_mq_lock);
     if (!g_mq_started) {

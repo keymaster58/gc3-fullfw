@@ -1,0 +1,43 @@
+#!/bin/sh
+# udhcpc event script for GC3-FullFW.
+#
+# busybox udhcpc does nothing on its own — it hands the lease to this script,
+# which applies the address, the default route and the DNS servers. Without it
+# the interface may come up with an IP but no resolver and no gateway, so local
+# IPs work while external names (api.telegram.org, SMTP, ...) fail to resolve.
+#
+# /etc/resolv.conf is a symlink to /tmp/resolv.conf (tmpfs, writable); the rest
+# of the root filesystem is read-only, so we only ever write there.
+
+RESOLV=/tmp/resolv.conf
+
+case "$1" in
+    deconfig)
+        /sbin/ifconfig "$interface" 0.0.0.0
+        ;;
+
+    renew|bound)
+        if [ -n "$subnet" ]; then
+            /sbin/ifconfig "$interface" "$ip" netmask "$subnet"
+        else
+            /sbin/ifconfig "$interface" "$ip"
+        fi
+
+        # default route via the DHCP-provided gateway(s)
+        if [ -n "$router" ]; then
+            while route del default gw 0.0.0.0 dev "$interface" 2>/dev/null; do :; done
+            for gw in $router; do
+                route add default gw "$gw" dev "$interface" 2>/dev/null
+                break
+            done
+        fi
+
+        # resolver: DHCP DNS servers (e.g. the router / a Pi-hole)
+        : > "$RESOLV"
+        [ -n "$domain" ] && echo "search $domain" >> "$RESOLV"
+        for ns in $dns; do
+            echo "nameserver $ns" >> "$RESOLV"
+        done
+        ;;
+esac
+exit 0

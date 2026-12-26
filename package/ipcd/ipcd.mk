@@ -17,17 +17,18 @@
 #
 ################################################################################
 
-IPCD_VERSION = 1.2.4-gc3-fullfw
+IPCD_VERSION = 1.3.0-gc3-fullfw
 IPCD_SITE = $(BR2_EXTERNAL_ANYKA_PATH)/package/ipcd/local-src
 IPCD_SITE_METHOD = local
 
-IPCD_DEPENDENCIES = anyka-libs
+IPCD_DEPENDENCIES = anyka-libs mbedtls
 
 define IPCD_BUILD_CMDS
 	$(TARGET_MAKE_ENV) \
 		$(MAKE) -C $(@D)/src/ipcd \
 		TOOLCHAIN="$(HOST_DIR)/bin" \
-		LIB_DIR="$(STAGING_DIR)/usr/lib"
+		LIB_DIR="$(STAGING_DIR)/usr/lib" \
+		MBEDTLS_DIR="$(STAGING_DIR)/usr"
 endef
 
 define IPCD_INSTALL_TARGET_CMDS

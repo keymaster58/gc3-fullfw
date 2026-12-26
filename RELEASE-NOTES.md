@@ -1,6 +1,26 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.2.4-gc3-fullfw (ipcd `1.2.4-gc3-fullfw`)
+**Version:** 1.3.0-gc3-fullfw (ipcd `1.3.0-gc3-fullfw`)
+
+## New in 1.3.0 — TLS, Telegram, DNS, fewer false motion events
+
+- **TLS client (Mbed TLS):** ipcd can now make verified HTTPS/TLS connections,
+  with the Mozilla CA root bundle shipped at `/etc/ssl/certs/ca-certificates.crt`.
+  Foundation for Telegram and, later, e-mail / HTTPS webhooks / MQTTS.
+- **Telegram motion alerts:** a new motion action sends a snapshot to a Telegram
+  chat on motion start (Motion page → *Telegram*: bot token + chat id). Throttled
+  to one photo per 30 s.
+- **DHCP DNS / default route fix:** `udhcpc` now runs with a script
+  (`/etc/udhcpc.script`) that writes the DHCP-provided resolver to
+  `/etc/resolv.conf` and sets the default route. Before this the camera could
+  reach local IPs but not resolve external names (so TLS targets failed).
+- **ROOTFS is now XZ-compressed**, which freed the room for the above. Mounts on
+  both boards (the AV130 stock firmware is itself XZ).
+- **No more false motion at the day/night switch:** motion detection is blinded
+  for a few seconds around the IR-cut/LED transition, whose whole-frame change
+  used to register as motion.
+
+## Fixes in 1.2.4 — Home Assistant / MQTT
 
 ## Fixes in 1.2.4 — Home Assistant / MQTT
 

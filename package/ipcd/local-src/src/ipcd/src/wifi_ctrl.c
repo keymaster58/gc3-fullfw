@@ -194,7 +194,10 @@ int wifi_start_sta(const struct wifi_cfg *cfg)
      * and try_sta decides how long that may take. Without -b it never came
      * back without a lease, and the watchdog went on being fed.
      * Its lines go to syslog, which has its own limit. */
-    run_cmd("udhcpc -b -S -i %s -t 5 -T 3 -A 5 -x hostname:gc3 >/dev/null 2>&1", STA_IFACE);
+    /* -s applies the lease (IP, default route, DNS -> /tmp/resolv.conf). Without
+     * a script busybox udhcpc configures nothing, leaving the camera with no
+     * resolver so external names (api.telegram.org, SMTP, ...) fail. */
+    run_cmd("udhcpc -b -S -i %s -s /etc/udhcpc.script -t 5 -T 3 -A 5 -x hostname:gc3 >/dev/null 2>&1", STA_IFACE);
 
     return WIFI_STA_OK;
 }

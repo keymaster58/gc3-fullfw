@@ -27,7 +27,7 @@
 /* Version, exposed across modules. Overridable from the Makefile
  * for git-based version stamping. */
 #ifndef IPCD_VERSION
-#define IPCD_VERSION "1.2.4-gc3-fullfw"
+#define IPCD_VERSION "1.3.0-gc3-fullfw"
 #endif
 
 /* ---------------------------------------------------------------- */
@@ -597,6 +597,7 @@ int  motion_get_armed(void);
 int  motion_get_state(void);
 int  motion_get_level(void);
 int  motion_get_level_peak(void);   /* peak since last read (for the HA sensor) */
+void motion_suppress(int ms);       /* swallow motion for ms (IR day/night switch) */
 void motion_set_cell_thr(int t);
 int  motion_get_cell_thr(void);
 void motion_zones_set(const char *s);
@@ -618,6 +619,12 @@ const char *motion_cfg_get_mqtt_topic(void);
 int         motion_cfg_get_snap(void);
 void        motion_cfg_sound_en(int v);
 void        motion_cfg_sound_lang(const char *v);
+void        motion_cfg_tg_token(const char *v);
+void        motion_cfg_tg_chat(const char *v);
+void        motion_cfg_tg_caption(const char *v);
+const char *motion_cfg_get_tg_token(void);
+const char *motion_cfg_get_tg_chat(void);
+const char *motion_cfg_get_tg_caption(void);
 int         motion_cfg_get_sound_en(void);
 const char *motion_cfg_get_sound_lang(void);
 const char *motion_cfg_get_name(void);

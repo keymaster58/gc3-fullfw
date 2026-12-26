@@ -48,6 +48,20 @@ STRIP   := $(patsubst %-gcc,%-strip,$(CROSS_GCC))
 # Compile flags
 # -------------------------------------------------------------------
 INC      := -Iinclude -Isrc
+
+# mbedTLS (TLS client for Telegram / future SMTP, HTTPS webhooks, MQTTS).
+# Point MBEDTLS_DIR at a cross-built mbedTLS 3.6 tree (containing include/ and
+# library/lib*.a). See docs/02-building.md. Unused TLS code is dropped at link
+# time by --gc-sections, so the binary only grows by the client path (~270 KB).
+MBEDTLS_DIR ?=
+ifneq ($(MBEDTLS_DIR),)
+INC        += -I$(MBEDTLS_DIR)/include
+# Static libs live in library/ in a manual mbedTLS build tree, or in lib/ when
+# MBEDTLS_DIR points at a Buildroot staging/usr. Accept either.
+MBEDTLS_LIBDIR := $(firstword $(wildcard $(MBEDTLS_DIR)/library) $(wildcard $(MBEDTLS_DIR)/lib) $(MBEDTLS_DIR)/library)
+MBEDTLS_LIBS := -L$(MBEDTLS_LIBDIR) -lmbedtls -lmbedx509 -lmbedcrypto
+endif
+
 CFLAGS   := -Os -Wall -Wextra -std=gnu99 \
             -ffunction-sections -fdata-sections \
             -Wno-format-truncation \
@@ -89,6 +103,7 @@ LDFLAGS  := -L$(LIB_DIR) \
             -Wl,--start-group \
                $(VENDOR_LIBS) \
             -Wl,--end-group \
+            $(MBEDTLS_LIBS) \
             -lpthread -ldl -lm -lrt \
             -Wl,--gc-sections \
             -Wl,-rpath,/usr/lib \
@@ -130,7 +145,8 @@ C_SOURCES := \
     $(SRC_DIR)/cap_pipeline.c   \
     $(SRC_DIR)/rtsp_server.c    \
     $(SRC_DIR)/onvif_ptz.c      \
-    $(SRC_DIR)/ptz_motor.c
+    $(SRC_DIR)/ptz_motor.c      \
+    $(SRC_DIR)/tls_client.c
 
 OBJS := $(C_SOURCES:.c=.o)
 

@@ -61,6 +61,12 @@ extern int ak_vpss_get_cur_lumi(int dev_id, int *lumi);
 /* sysfs paths */
 #define IRLED_BRIGHTNESS    "/sys/class/leds/irled/brightness"
 
+/* How long to blind motion detection after a day/night switch, to swallow the
+ * whole-frame change (filter flip + LED + colour) rather than report it as
+ * motion. A few seconds of motion-blindness right after a light change is
+ * harmless; real movement is still moving afterwards. */
+#define IR_MD_SUPPRESS_MS   4000
+
 /* IR-cut paths probed at init. The kernel exposes them in one of
  * three styles; we accept any of them. */
 static const char *IRCUT_A_CANDIDATES[] = {
@@ -194,6 +200,12 @@ static void hw_apply(int night)
     ircut_set(night);
 
     cap_set_chroma(night ? 0 : 1);   /* night=mono (no pink), day=color */
+
+    /* The filter flip + LED + colour change rewrites the whole frame; tell the
+     * motion detector to ignore the next few seconds so the switch itself does
+     * not fire a (false) motion event. */
+    motion_suppress(IR_MD_SUPPRESS_MS);
+
     fprintf(stderr, "[ir] hw -> %s (led=%s, ircut=%s)\n", night ? "night" : "day", I.irled_ok ? (night ? "on" : "off") : "n/a", I.ircut_a ? (night ? "night-pulse" : "day-pulse") : "n/a");
 }
 

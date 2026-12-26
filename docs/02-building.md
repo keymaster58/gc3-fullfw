@@ -185,7 +185,7 @@ the mount. `S03modules`' fstab entry mounts `/dev/mtdblock7` there at boot.
 | --- | --- |
 | `anyka-libs` | vendor libraries to **both** target and staging (`ipcd` links against staging), plus the ISP config |
 | `anyka-modules` | `ak_mci.ko` into the rootfs (so SD updates survive a broken APP), the other 14 into `/usr/modules` |
-| `ipcd` | built from the source vendored in `package/ipcd/local-src` (nothing fetched at build time — the external is self-contained); installs the binary and `librt.so` |
+| `ipcd` | built from the source vendored in `package/ipcd/local-src` (nothing fetched at build time — the external is self-contained); installs the binary and `librt.so`. Depends on **mbedtls** for its TLS client (Telegram etc.); the Buildroot build provides it via `BR2_PACKAGE_MBEDTLS`. Building `ipcd`'s Makefile standalone instead needs `MBEDTLS_DIR=<mbedtls tree with include/ + library/*.a>` |
 
 **BusyBox** gets `udhcpd`, `pgrep` and `pkill` from
 `board/anyka/busybox-extra.fragment` — the first two are needed by the setup

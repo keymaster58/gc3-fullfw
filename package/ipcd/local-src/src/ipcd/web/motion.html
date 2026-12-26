@@ -155,6 +155,17 @@
     <div class="sub" style="margin-top:6px">Plays “Motion detected. Recording started.” (min. 8 s apart).</div>
   </div>
 
+  <div class="group">
+    <h2>Telegram</h2>
+    <div class="sub">Sends a snapshot to a Telegram chat on motion start (over TLS, min. 30 s apart). Create a bot with @BotFather for the token, and get your chat id from @userinfobot.</div>
+    <div class="row-input"><label for="tg_token">Bot token (leave blank to keep)</label>
+      <input type="password" id="tg_token" placeholder="123456789:AA..."></div>
+    <div class="row-input"><label for="tg_chat">Chat id (empty = off)</label>
+      <input type="text" id="tg_chat" placeholder="123456789"></div>
+    <div class="row-input"><label for="tg_caption">Caption (empty = auto)</label>
+      <input type="text" id="tg_caption" placeholder="Motion: gc3"></div>
+  </div>
+
   <div class="actions">
     <button class="btn primary" id="save" type="button">Save</button>
   </div>
@@ -223,6 +234,8 @@ function load(){
     $('mqtt_topic').value=d.mqtt_topic||'gc3/motion'; $('snap').checked=!!d.snap;
     zonesLoad(d.zones||'');
     $('armed').checked=(d.armed!==0); $('sound_en').checked=!!d.sound_en; $('sound_lang').value=d.sound_lang||'de';
+    $('tg_chat').value=d.tg_chat||''; $('tg_caption').value=d.tg_caption||'';
+    $('tg_token').placeholder=d.tg_set?'(token set — leave blank to keep)':'123456789:AA...';
   }).catch(function(){});
 }
 function poll(){ fetch('/api/motion').then(function(r){return r.json();})
@@ -241,8 +254,10 @@ $('save').onclick=function(){
   p.set('mqtt_topic',$('mqtt_topic').value); p.set('snap',$('snap').checked?'1':'0');
   p.set('zones',zonesCsv());
   p.set('armed',$('armed').checked?'1':'0'); p.set('sound_en',$('sound_en').checked?'1':'0'); p.set('sound_lang',$('sound_lang').value);
+  if($('tg_token').value) p.set('tg_token',$('tg_token').value);
+  p.set('tg_chat',$('tg_chat').value); p.set('tg_caption',$('tg_caption').value);
   fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
-   .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; $('mqtt_pass').value=''; })
+   .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; $('mqtt_pass').value=''; $('tg_token').value=''; })
    .catch(function(){ var m=$('msg'); m.className='err'; m.textContent='Save failed.'; });
 };
 load(); setInterval(poll,1500);

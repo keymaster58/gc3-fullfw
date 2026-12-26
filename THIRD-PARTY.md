@@ -29,6 +29,8 @@ source is the official CIP kernel release, linked in the table below.
 | `librt.so` | Tuya BSP toolchain | binary from the toolchain | not the POSIX librt; source with the toolchain |
 | Buildroot skeleton | `inittab`, `fstab`, `rcS`, `rcK`, generic init scripts | GPL-2.0-or-later | [buildroot.org](https://buildroot.org/) |
 | ipcd | this project's fork | MIT | source bundle, `ipcd/`; this repo `package/ipcd/local-src` |
+| Mbed TLS | 3.6 LTS | Apache-2.0 | [github.com/Mbed-TLS/mbedtls](https://github.com/Mbed-TLS/mbedtls); ipcd's TLS client (Telegram etc.) links it statically |
+| CA root bundle | Mozilla CA set (via `ca-certificates`) | MPL-2.0 | shipped as `/etc/ssl/certs/ca-certificates.crt`; used to verify TLS peers |
 
 ## In the install card
 
