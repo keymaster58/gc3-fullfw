@@ -239,6 +239,10 @@ int ipcd_cfg_load(struct capture_cfg *cfg)
         else if (!strcmp(k, "nas_motion"))    nas_set_motion(atoi(v));
         else if (!strcmp(k, "nas_cont"))      nas_set_cont(atoi(v));
         else if (!strcmp(k, "md_armed"))      motion_set_armed(atoi(v));
+        else if (!strcmp(k, "mo_sched_en"))   motion_sched_set_enable(atoi(v));
+        else if (!strcmp(k, "mo_sched_start"))motion_sched_set_start(atoi(v));
+        else if (!strcmp(k, "mo_sched_end"))  motion_sched_set_end(atoi(v));
+        else if (!strcmp(k, "mo_sched_days")) motion_sched_set_days(atoi(v));
         else if (!strcmp(k, "osd_enable"))    osd_cfg_enable(atoi(v));
         else if (!strcmp(k, "osd_x"))         osd_cfg_x(atoi(v));
         else if (!strcmp(k, "osd_y"))         osd_cfg_y(atoi(v));
@@ -372,7 +376,11 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         "rec_audio     = %d\n"
         "rec_cont      = %d\n"
         "rec_cont_seg  = %d\n"
-        "md_armed      = %d\n",
+        "md_armed      = %d\n"
+        "mo_sched_en   = %d\n"
+        "mo_sched_start= %d\n"
+        "mo_sched_end  = %d\n"
+        "mo_sched_days = %d\n",
         motion_cfg_get_name(), motion_cfg_get_webhook(),
         motion_cfg_get_mqtt_en(), motion_cfg_get_mqtt_host(),
         motion_cfg_get_mqtt_port(), motion_cfg_get_mqtt_user(),
@@ -385,7 +393,9 @@ static int cfg_save_locked(const struct capture_cfg *cfg)
         recorder_get_enable(), recorder_get_pre(), recorder_get_post(),
         recorder_get_audio(),
         recorder_get_cont(), recorder_get_cont_seg(),
-        motion_get_armed());
+        motion_get_armed(),
+        motion_sched_get_enable(), motion_sched_get_start(),
+        motion_sched_get_end(), motion_sched_get_days());
 
     /* NAS / FTP upload (nas.c) — persist from one atomic snapshot */
     nas_info_t ni; nas_get_info(&ni);

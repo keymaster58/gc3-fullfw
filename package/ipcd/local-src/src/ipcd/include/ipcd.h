@@ -27,7 +27,7 @@
 /* Version, exposed across modules. Overridable from the Makefile
  * for git-based version stamping. */
 #ifndef IPCD_VERSION
-#define IPCD_VERSION "1.6.0-gc3-fullfw"
+#define IPCD_VERSION "1.7.0-gc3-fullfw"
 #endif
 
 /* ---------------------------------------------------------------- */
@@ -602,6 +602,19 @@ void motion_notify_init(void);
 void motion_mqtt_start(void);
 void motion_set_armed(int v);
 int  motion_get_armed(void);
+
+/* Motion time schedule: restrict actions to a daily window + weekdays.
+ * start/end are minutes-since-midnight (0..1439); end<=start wraps past
+ * midnight. days is a 7-bit mask, bit0=Sunday..bit6=Saturday (0 = every day). */
+void motion_sched_set_enable(int v);
+void motion_sched_set_start(int minutes);
+void motion_sched_set_end(int minutes);
+void motion_sched_set_days(int mask);
+int  motion_sched_get_enable(void);
+int  motion_sched_get_start(void);
+int  motion_sched_get_end(void);
+int  motion_sched_get_days(void);
+int  motion_sched_active(void);      /* 1 if motion may act right now */
 int  motion_get_state(void);
 int  motion_get_level(void);
 int  motion_get_level_peak(void);   /* peak since last read (for the HA sensor) */

@@ -1,6 +1,21 @@
 # GC3-FullFW — release notes
 
-**Version:** 1.6.0-gc3-fullfw (ipcd `1.6.0-gc3-fullfw`)
+**Version:** 1.7.0-gc3-fullfw (ipcd `1.7.0-gc3-fullfw`)
+
+## New in 1.7.0 — motion time schedule
+
+- **Time schedule for motion actions:** a new option on the Motion page restricts
+  when motion *acts* (ONVIF events, webhook, MQTT, snapshot, Telegram, voice and
+  recording) to a daily time window and a chosen set of weekdays. Outside the
+  window, detection keeps running (the live level still updates) but no actions
+  fire — the same gate as the existing arm/disarm switch, added on top of it.
+- The window is a **From/To** time; set **To ≤ From** for an overnight window
+  (e.g. 22:00→06:00). Leaving all weekdays unchecked means every day. All times
+  are the camera's local time. The page shows whether the schedule is active
+  right now.
+- A motion event that started inside the window always gets its matching "off"
+  (recording/notification is never left half-open if the window ends mid-event).
+- Settings persist (`mo_sched_*` in the config) and are exposed on `/api/motion`.
 
 ## New in 1.6.0 — continuous recording + network storage
 

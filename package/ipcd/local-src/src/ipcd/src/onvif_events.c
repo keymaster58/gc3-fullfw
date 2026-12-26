@@ -345,6 +345,42 @@ void motion_set_armed(int v) { g_md_armed = v ? 1 : 0;
     fprintf(stderr, "[md] actions %s\n", g_md_armed ? "ARMED" : "disabled"); }
 int  motion_get_armed(void) { return g_md_armed; }
 
+/* ---- Time schedule --------------------------------------------
+ * Optional: restrict motion ACTIONS to a daily time window and a set of
+ * weekdays. When disabled (default) motion acts whenever armed, as before.
+ * Window is minutes-since-midnight [start,end); if end <= start it wraps past
+ * midnight (e.g. 22:00->06:00). days is a 7-bit mask, bit0=Sunday..bit6=Saturday
+ * (matches struct tm tm_wday); 0 means "every day". All times are local. */
+static int g_sched_en   = 0;
+static int g_sched_start = 0;      /* minutes since midnight, 0..1439 */
+static int g_sched_end   = 0;
+static int g_sched_days  = 0;      /* 0 = every day, else bitmask of tm_wday */
+
+void motion_sched_set_enable(int v){ g_sched_en = v ? 1 : 0; }
+void motion_sched_set_start(int m) { if (m < 0) m = 0; if (m > 1439) m = 1439; g_sched_start = m; }
+void motion_sched_set_end(int m)   { if (m < 0) m = 0; if (m > 1439) m = 1439; g_sched_end = m; }
+void motion_sched_set_days(int d)  { g_sched_days = d & 0x7F; }
+int  motion_sched_get_enable(void){ return g_sched_en; }
+int  motion_sched_get_start(void) { return g_sched_start; }
+int  motion_sched_get_end(void)   { return g_sched_end; }
+int  motion_sched_get_days(void)  { return g_sched_days; }
+
+/* Is motion allowed to act right now, per the schedule? Always 1 when the
+ * schedule is disabled. */
+int motion_sched_active(void)
+{
+    if (!g_sched_en) return 1;
+    time_t t = time(NULL);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    if (g_sched_days != 0 && !((g_sched_days >> lt.tm_wday) & 1)) return 0;
+    int now = lt.tm_hour * 60 + lt.tm_min;
+    int s = g_sched_start, e = g_sched_end;
+    if (s == e) return 1;                 /* zero/full window -> treat as all day */
+    if (s < e)  return (now >= s && now < e);
+    return (now >= s || now < e);         /* overnight wrap */
+}
+
 /* ---- Detection zones ----------------------------------------
  * The stat buffer is really unsigned short stat[24][32] (V_MAX x
  * H_MAX) — a 32-column by 24-row grid of per-cell deltas. By
@@ -425,6 +461,7 @@ static void *motion_thread(void *arg)
     uint8_t stat[MD_STAT_BYTES];
     int above = 0, below = 0;
     int curr_state = 0;
+    int actions_on = 0;   /* 1 while a fired ON is outstanding (ensures a matching OFF) */
 
     /* Brief warm-up — the stat buffer can be all zeros for the
      * first few frames after VI starts. Ignore early samples. */
@@ -456,9 +493,10 @@ static void *motion_thread(void *arg)
             if (!curr_state && above >= MD_ON_FRAMES) {
                 curr_state = 1;
                 g_motion_state = 1;
+                int act = g_md_armed && motion_sched_active();
                 fprintf(stderr, "[md] motion ON (level=%lu permille)%s\n", level,
-                        g_md_armed ? "" : " [actions disabled]");
-                if (g_md_armed) { push_event_all(1); motion_notify(1); recorder_on_motion(1); }
+                        act ? "" : (g_md_armed ? " [outside schedule]" : " [actions disabled]"));
+                if (act) { push_event_all(1); motion_notify(1); recorder_on_motion(1); actions_on = 1; }
             }
         } else {
             below++; above = 0;
@@ -466,7 +504,10 @@ static void *motion_thread(void *arg)
                 curr_state = 0;
                 g_motion_state = 0;
                 fprintf(stderr, "[md] motion OFF\n");
-                if (g_md_armed) { push_event_all(0); motion_notify(0); recorder_on_motion(0); }
+                /* Always send the OFF for an ON we actually fired, even if the
+                 * schedule window (or armed) has since changed — never leave a
+                 * clip or notification half-open. */
+                if (actions_on) { push_event_all(0); motion_notify(0); recorder_on_motion(0); actions_on = 0; }
             }
         }
         usleep(MD_POLL_MS * 1000);

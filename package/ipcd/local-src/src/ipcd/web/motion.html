@@ -87,6 +87,21 @@
     <div class="field"><span class="label">Current</span>
       <span id="state" class="badge off">—</span></div>
     <div class="chk"><input type="checkbox" id="armed"><label for="armed">Actions armed (events, webhook, MQTT, snapshot, voice) — also toggleable via MQTT/Home Assistant</label></div>
+    <div class="chk"><input type="checkbox" id="sched_en"><label for="sched_en">Only act during a time schedule <span id="sched_now" style="color:var(--muted)"></span></label></div>
+    <div id="sched_box" style="margin:4px 0 8px; padding-left:22px">
+      <div class="row-input"><label for="sched_start">From</label><input type="time" id="sched_start"></div>
+      <div class="row-input"><label for="sched_end">To <span style="color:var(--muted);font-weight:400">(end ≤ start = overnight)</span></label><input type="time" id="sched_end"></div>
+      <div class="field" style="flex-wrap:wrap;gap:10px"><span class="label">Days</span>
+        <label><input type="checkbox" class="sday" data-d="1"> Mon</label>
+        <label><input type="checkbox" class="sday" data-d="2"> Tue</label>
+        <label><input type="checkbox" class="sday" data-d="3"> Wed</label>
+        <label><input type="checkbox" class="sday" data-d="4"> Thu</label>
+        <label><input type="checkbox" class="sday" data-d="5"> Fri</label>
+        <label><input type="checkbox" class="sday" data-d="6"> Sat</label>
+        <label><input type="checkbox" class="sday" data-d="0"> Sun</label>
+        <span style="color:var(--muted);font-weight:400">(none = every day)</span>
+      </div>
+    </div>
     <div class="field"><span class="label">Live level (‰ of zone moving; rest ≈ 0)</span>
       <span id="level" style="font-variant-numeric:tabular-nums;font-weight:600">—</span></div>
     <div class="slider">
@@ -225,6 +240,10 @@ window.addEventListener('resize',zsize); $('prev').addEventListener('load',zsize
 function setState(on){ var b=$('state'); b.textContent=on?'Motion':'Idle';
   b.className='badge '+(on?'on':'off'); }
 $('thr').oninput=function(){ $('thrOut').textContent=this.value; };
+function m2hm(m){ m=((m|0)%1440+1440)%1440; var h=Math.floor(m/60),mi=m%60; return (h<10?'0':'')+h+':'+(mi<10?'0':'')+mi; }
+function hm2m(s){ var a=(s||'').split(':'); if(a.length<2) return 0; return ((a[0]|0)*60 + (a[1]|0)); }
+function daysToMask(){ var m=0; document.querySelectorAll('.sday').forEach(function(c){ if(c.checked) m|=(1<<(c.getAttribute('data-d')|0)); }); return m; }
+function maskToDays(m){ document.querySelectorAll('.sday').forEach(function(c){ c.checked = !!(m & (1<<(c.getAttribute('data-d')|0))); }); }
 function load(){
   fetch('/api/motion').then(function(r){return r.json();}).then(function(d){
     setState(d.state);
@@ -238,6 +257,10 @@ function load(){
     $('armed').checked=(d.armed!==0); $('sound_en').checked=!!d.sound_en; $('sound_lang').value=d.sound_lang||'de';
     $('tg_en').checked=(d.tg_en!==0); $('tg_chat').value=d.tg_chat||''; $('tg_caption').value=d.tg_caption||'';
     $('tg_token').placeholder=d.tg_set?'(token set — leave blank to keep)':'123456789:AA...';
+    $('sched_en').checked=!!d.sched_en;
+    $('sched_start').value=m2hm(d.sched_start||0); $('sched_end').value=m2hm(d.sched_end||0);
+    maskToDays(d.sched_days||0);
+    if(d.sched_en!==undefined){ var sn=$('sched_now'); sn.textContent = d.sched_active ? '· active now' : '· inactive now'; sn.style.color = d.sched_active ? 'var(--ok)' : 'var(--muted)'; }
   }).catch(function(){});
 }
 function poll(){ fetch('/api/motion').then(function(r){return r.json();})
@@ -259,6 +282,9 @@ $('save').onclick=function(){
   p.set('tg_en',$('tg_en').checked?'1':'0');
   if($('tg_token').value) p.set('tg_token',$('tg_token').value);
   p.set('tg_chat',$('tg_chat').value); p.set('tg_caption',$('tg_caption').value);
+  p.set('sched_en',$('sched_en').checked?'1':'0');
+  p.set('sched_start',hm2m($('sched_start').value)); p.set('sched_end',hm2m($('sched_end').value));
+  p.set('sched_days',daysToMask());
   fetch('/api/motion',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
    .then(function(r){return r.json();}).then(function(){ var m=$('msg'); m.className='ok'; m.textContent='Saved.'; $('mqtt_pass').value=''; $('tg_token').value=''; })
    .catch(function(){ var m=$('msg'); m.className='err'; m.textContent='Save failed.'; });

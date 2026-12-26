@@ -915,7 +915,8 @@ static void handle_conn(int fd)
             "\"mqtt_user\":\"%s\",\"mqtt_topic\":\"%s\",\"snap\":%d,"
             "\"zones\":\"%s\",\"level\":%d,\"cell_thr\":%d,"
             "\"sound_en\":%d,\"sound_lang\":\"%s\","
-            "\"tg_en\":%d,\"tg_chat\":\"%s\",\"tg_caption\":\"%s\",\"tg_set\":%d,\"armed\":%d}",
+            "\"tg_en\":%d,\"tg_chat\":\"%s\",\"tg_caption\":\"%s\",\"tg_set\":%d,\"armed\":%d,"
+            "\"sched_en\":%d,\"sched_start\":%d,\"sched_end\":%d,\"sched_days\":%d,\"sched_active\":%d}",
             motion_get_state(), motion_get_threshold(),
             e_name, e_wh,
             motion_cfg_get_mqtt_en(), e_mhost,
@@ -926,7 +927,9 @@ static void handle_conn(int fd)
             motion_cfg_get_tg_en(),
             e_chat, e_cap,
             motion_cfg_get_tg_token()[0] ? 1 : 0,
-            motion_get_armed());
+            motion_get_armed(),
+            motion_sched_get_enable(), motion_sched_get_start(),
+            motion_sched_get_end(), motion_sched_get_days(), motion_sched_active());
         send_json(fd, json);
     }
     else if (is_post && !strcmp(path, "/api/motion")) {
@@ -992,6 +995,18 @@ static void handle_conn(int fd)
         }
         if (form_get(body, "armed", v, sizeof(v)) == 0 && v[0]) {
             motion_set_armed(atoi(v)); cfg_put("md_armed", v);
+        }
+        if (form_get(body, "sched_en", v, sizeof(v)) == 0 && v[0]) {
+            motion_sched_set_enable(atoi(v)); cfg_put("mo_sched_en", v);
+        }
+        if (form_get(body, "sched_start", v, sizeof(v)) == 0 && v[0]) {
+            motion_sched_set_start(atoi(v)); cfg_put("mo_sched_start", v);
+        }
+        if (form_get(body, "sched_end", v, sizeof(v)) == 0 && v[0]) {
+            motion_sched_set_end(atoi(v)); cfg_put("mo_sched_end", v);
+        }
+        if (form_get(body, "sched_days", v, sizeof(v)) == 0 && v[0]) {
+            motion_sched_set_days(atoi(v)); cfg_put("mo_sched_days", v);
         }
         if (g_save_err) send_text(fd, 500, "ERR", "save failed\n"); else send_json(fd, "{\"ok\":true}");
     }

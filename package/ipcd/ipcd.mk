@@ -17,7 +17,7 @@
 #
 ################################################################################
 
-IPCD_VERSION = 1.6.0-gc3-fullfw
+IPCD_VERSION = 1.7.0-gc3-fullfw
 IPCD_SITE = $(BR2_EXTERNAL_ANYKA_PATH)/package/ipcd/local-src
 IPCD_SITE_METHOD = local
 
